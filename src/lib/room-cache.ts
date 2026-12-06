@@ -32,6 +32,12 @@ function normalizeRoomDto(room: RoomDto): RoomDto {
     fxAdjustmentBps: Number.isFinite(room.fxAdjustmentBps)
       ? room.fxAdjustmentBps
       : 0,
+    members: room.members.map((member) => ({
+      ...member,
+      mine: member.mine === true,
+      linked: member.linked === true,
+      invited: member.invited === true,
+    })),
     fxCalibrationSamples: Array.isArray(room.fxCalibrationSamples)
       ? room.fxCalibrationSamples
       : [],

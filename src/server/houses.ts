@@ -73,6 +73,7 @@ import {
   updateHouseChargeSchema,
 } from "@/lib/schemas"
 import { getAuthUserId } from "@/server/auth-user.server"
+import { afterPeopleAdded } from "@/server/invites.server"
 import { getRoomByCode } from "@/server/rooms"
 import type { RoomDto } from "@/server/rooms"
 
@@ -222,6 +223,16 @@ export const createHouse = createServerFn({ method: "POST" })
               ],
             },
           },
+        })
+        const seats = await prisma.member.findMany({
+          where: { roomId: room.id, NOT: { userId } },
+          select: { id: true, name: true },
+        })
+        await afterPeopleAdded({
+          roomId: room.id,
+          userId,
+          added: seats,
+          invites: data.invites,
         })
         const loaded = await getRoomByCode({ data: { code: room.code } })
         if (!loaded) throw new Error("Failed to load house")
@@ -386,13 +397,20 @@ export const addHousePeople = createServerFn({ method: "POST" })
       }
     }
     const joinedOn = isoDateToUtc(localIsoDate())
-    await prisma.member.createMany({
+    const created = await prisma.member.createManyAndReturn({
       data: names.map((name) => ({
         roomId: house.id,
         name,
         isGuest: data.isGuest,
         joinedOn,
       })),
+      select: { id: true, name: true },
+    })
+    await afterPeopleAdded({
+      roomId: house.id,
+      userId: await getAuthUserId(),
+      added: created,
+      invites: data.invites,
     })
     return reloadHouse(house.code, data.viewerMemberId)
   })

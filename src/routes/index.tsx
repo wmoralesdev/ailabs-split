@@ -19,6 +19,9 @@ import { SignInToStartHouse } from "@/components/house/create-house-form"
 import { HouseLanding } from "@/components/house/house-landing"
 import { MemberIdentityPicker } from "@/components/member-identity-picker"
 import { NameListInput } from "@/components/name-list-input"
+import { invitesFor, parsePeopleDraft } from "@/lib/people-draft"
+import type { PersonInvite } from "@/lib/people-draft"
+import { useEmailInvites } from "@/lib/use-contacts"
 import { RecentTripsList } from "@/components/recent-trips-list"
 import { OnboardingSplash } from "@/components/onboarding-splash"
 import { PageShell } from "@/components/page-shell"
@@ -493,6 +496,8 @@ function CreateFormFields({
   const baseCurrency = form.watch("baseCurrency")
 
   const [members, setMembers] = useState<string[]>([])
+  const [memberEmails, setMemberEmails] = useState<Record<string, string>>({})
+  const emailInvites = useEmailInvites()
   const [memberDraft, setMemberDraft] = useState("")
   const [membersError, setMembersError] = useState<string | null>(null)
   const [extras, setExtras] = useState<Record<string, string>>({})
@@ -507,6 +512,7 @@ function CreateFormFields({
       currencies: string[]
       fxRates: Record<string, number>
       memberNames: string[]
+      invites: PersonInvite[]
     }) => createRoom({ data }),
     onSuccess: async (room) => {
       markInstallEligible()
@@ -589,7 +595,11 @@ function CreateFormFields({
   }
 
   function onSubmit(values: CreateValues) {
-    const unique = mergeNames([values.creatorName, ...members], memberDraft)
+    const typed = parsePeopleDraft(memberDraft, [values.creatorName, ...members])
+    const unique = mergeNames([values.creatorName, ...members], "")
+    unique.push(...typed.names)
+    const emails = { ...memberEmails }
+    for (const row of typed.invites) emails[row.name.toLowerCase()] = row.email
     if (unique.length < 2) {
       setMembersError("Add at least one more person")
       return
@@ -614,6 +624,7 @@ function CreateFormFields({
       currencies,
       fxRates,
       memberNames: unique,
+      invites: emailInvites ? invitesFor(unique.slice(1), emails) : [],
     })
   }
 
@@ -669,9 +680,17 @@ function CreateFormFields({
               setMembersError(null)
             }}
             onDraftChange={setMemberDraft}
-            placeholder="Type a name"
-            hint="Add at least one. The rest can join with the code."
+            placeholder={emailInvites ? "Name or email" : "Type a name"}
+            hint={
+              emailInvites
+                ? "Tap a name to add their email and we'll send the invite."
+                : "Add at least one. The rest can join with the code."
+            }
             error={membersError}
+            suggestContacts
+            {...(emailInvites
+              ? { emails: memberEmails, onEmailsChange: setMemberEmails }
+              : {})}
           />
         </div>
 

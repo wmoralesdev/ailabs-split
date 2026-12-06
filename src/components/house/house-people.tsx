@@ -22,7 +22,6 @@ import {
   transferBeforeMoveOutMessage,
 } from "@/lib/house-permissions"
 import type { HouseMemberDto } from "@/lib/house-types"
-import { mergeNames } from "@/lib/landing-prefs"
 import { roomKeys } from "@/lib/room-query"
 import { cn } from "@/lib/utils"
 import {
@@ -34,6 +33,10 @@ import {
   transferHouse,
 } from "@/server/houses"
 import type { RoomDto } from "@/server/rooms"
+import { ContactSuggestions } from "@/components/contact-suggestions"
+import { parsePeopleDraft } from "@/lib/people-draft"
+import type { PersonInvite } from "@/lib/people-draft"
+import { useEmailInvites } from "@/lib/use-contacts"
 
 function viewerPayload(room: RoomDto) {
   return {
@@ -87,10 +90,16 @@ export function HousePeople({ room }: { room: RoomDto }) {
     await queryClient.invalidateQueries({ queryKey: roomKeys.room(room.code) })
   }
 
+  const emailInvites = useEmailInvites()
   const addMutation = useMutation({
-    mutationFn: (names: string[]) =>
+    mutationFn: (input: { names: string[]; invites: PersonInvite[] }) =>
       addHousePeople({
-        data: { ...viewerPayload(room), names, isGuest: asGuest },
+        data: {
+          ...viewerPayload(room),
+          names: input.names,
+          isGuest: asGuest,
+          invites: emailInvites ? input.invites : [],
+        },
       }),
     onSuccess: async () => {
       await invalidate()
@@ -196,14 +205,14 @@ export function HousePeople({ room }: { room: RoomDto }) {
     removeMutation.isPending
 
   function submitNames() {
-    const taken = new Set(members.map((member) => member.name.toLowerCase()))
-    const names = mergeNames([], draft).filter(
-      (name) => !taken.has(name.toLowerCase())
+    const parsed = parsePeopleDraft(
+      draft,
+      members.map((member) => member.name)
     )
     setDraft("")
     inputRef.current?.focus()
-    if (names.length === 0) return
-    addMutation.mutate(names)
+    if (parsed.names.length === 0) return
+    addMutation.mutate(parsed)
   }
 
   function onLedger(memberId: string) {
@@ -329,7 +338,13 @@ export function HousePeople({ room }: { room: RoomDto }) {
               id="house-add-person"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={asGuest ? "Add a guest's name" : "Add a housemate"}
+              placeholder={
+                asGuest
+                  ? "Add a guest's name"
+                  : emailInvites
+                    ? "Housemate's name or email"
+                    : "Add a housemate"
+              }
               autoComplete="off"
               enterKeyHint="done"
               className="flex-1"
@@ -343,6 +358,20 @@ export function HousePeople({ room }: { room: RoomDto }) {
               Add
             </Button>
           </form>
+          <ContactSuggestions
+            className="mt-2.5"
+            query={draft}
+            exclude={members.map((member) => member.name)}
+            onPick={(contact) => {
+              setDraft("")
+              addMutation.mutate({
+                names: [contact.name],
+                invites: contact.email
+                  ? [{ name: contact.name, email: contact.email }]
+                  : [],
+              })
+            }}
+          />
           <p className="group-footer">
             {asGuest
               ? "Guests only join the charges you add them to. "

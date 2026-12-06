@@ -9,7 +9,7 @@ Standard commands live in `package.json` (`scripts`):
 - Dev server: `pnpm dev` → serves on port **3000** (`vite dev --port 3000`). This is the only service to run.
 - Build: `pnpm build`; preview built output: `pnpm preview`.
 - Typecheck: `pnpm typecheck` (passes clean).
-- Tests: `pnpm test` (`vitest run`). There are currently no test files, so it exits non-zero with "No test files found" — this is expected, not a failure.
+- Tests: none. The team tests changes by hand; do not add test suites or run verification passes unless asked.
 - Lint: `pnpm lint`. The scaffolded template ships with 2 pre-existing `import/consistent-type-specifier-style` errors in `src/components/ui/button.tsx` and `src/lib/utils.ts`; these predate any changes. `pnpm lint --fix` resolves them.
 
 Non-obvious gotchas:

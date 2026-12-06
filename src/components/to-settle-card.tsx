@@ -48,9 +48,13 @@ function readCandidates(
     yours,
     hidden,
   })
+  const seatByCode = new Map(
+    yours.flatMap((room) => (room.memberId ? [[room.code, room.memberId]] : []))
+  )
   const out: Candidate[] = []
   for (const code of codes) {
-    const memberId = recallMember(code)
+    // The account's own seat first, so a new device still sees what it owes.
+    const memberId = seatByCode.get(code) ?? recallMember(code)
     if (memberId) out.push({ code, memberId })
   }
   return out

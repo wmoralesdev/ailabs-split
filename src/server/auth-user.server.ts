@@ -9,7 +9,7 @@ import {
 } from "@/lib/auth-session"
 import { clerkDisplayName } from "@/lib/clerk-display-name"
 
-function e2eAuthEnabled(): boolean {
+export function e2eAuthEnabled(): boolean {
   return process.env.E2E === "1" || process.env.VITE_E2E === "1"
 }
 
@@ -34,7 +34,7 @@ function readCookie(name: string): string | null {
  * ("user_dev:user_prod,user_dev2:user_prod2") aliases a dev id to a prod id.
  * Ignored unless the secret key is a test key, so it can never apply in prod.
  */
-function mapDevUserId(userId: string): string {
+export function mapDevUserId(userId: string): string {
   const raw = process.env.DEV_USER_ID_MAP
   if (!raw || !process.env.CLERK_SECRET_KEY?.startsWith("sk_test_")) {
     return userId

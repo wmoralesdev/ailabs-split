@@ -180,7 +180,13 @@ export function HouseRoomLayout({
         headerRight={
           <>
             <SyncStatus />
-            <InviteButton code={room.code} name={room.name} kind={room.kind} />
+            <InviteButton
+              code={room.code}
+              name={room.name}
+              kind={room.kind}
+              members={room.members}
+              viewerMemberId={viewerId}
+            />
           </>
         }
         fab={

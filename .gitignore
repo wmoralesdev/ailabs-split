@@ -22,12 +22,6 @@ dev-dist
 # Prisma client (generated via postinstall / build)
 /src/generated
 
-# Playwright
-test-results/
-playwright-report/
-blob-report/
-playwright/.cache/
-
 # Taste Skill runtime (Chrome profiles, screenshots). The skill itself
 # lives in .agents/skills/design-taste-frontend. Restore the photo/shader
 # kit with: npx skills add https://github.com/Leonxlnx/taste-skill --skill design-taste-frontend -a cursor --copy -y

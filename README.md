@@ -31,7 +31,6 @@ pnpm dev
 | `pnpm start` | Run local Nitro node-server build |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm lint` | ESLint |
-| `pnpm test` | Vitest (settle math) |
 | `pnpm db:migrate` | `prisma migrate dev` |
 | `pnpm db:generate` | `prisma generate` |
 

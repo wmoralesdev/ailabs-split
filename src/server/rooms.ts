@@ -3,8 +3,18 @@ import { getRequestHeader } from "@tanstack/react-start/server"
 import type { ZodType } from "zod"
 
 import { getAuthUserId } from "@/server/auth-user.server"
+import {
+  afterPeopleAdded,
+  linkPendingSeatsForUser,
+} from "@/server/invites.server"
 import { assertHostDinnerEdit } from "@/lib/dinner-bill"
-import { emptyCheckPayload, unassignMemberFromItems } from "@/lib/dinner-split"
+import {
+  computeDinnerSplit,
+  emptyCheckPayload,
+  expenseSharesFromDinner,
+  replaceMemberInItems,
+  unassignMemberFromItems,
+} from "@/lib/dinner-split"
 import { buildExpenseShares } from "@/lib/expense-shares"
 import {
   encodePaymentProof,
@@ -25,6 +35,7 @@ import {
   calibrateRoomFxSchema,
   checkPayloadSchema,
   claimMemberSchema,
+  createBillSchema,
   createRoomSchema,
   deleteExpenseSchema,
   deleteRoomSchema,
@@ -63,6 +74,12 @@ export type RoomMemberDto = {
   pay: PayDetailsDto | null
   /** Claimed by another signed-in person: only they can change their number. */
   payLocked: boolean
+  /** This seat belongs to the signed-in viewer's account. */
+  mine: boolean
+  /** Tied to some account (signed in, or invited with an email that has one). */
+  linked: boolean
+  /** Has an email invite on it. The address itself never leaves the server. */
+  invited: boolean
 }
 
 export type ExpenseShareDto = {
@@ -135,6 +152,8 @@ export type OwnedRoomDto = {
   currency?: string
   /** HOUSEHOLD: viewer's net cents. Omitted when they have no seat. */
   balanceCents?: number
+  /** The viewer's own seat, when their account has one here. */
+  memberId?: string
 }
 
 export type RoomDto = {
@@ -418,7 +437,17 @@ async function loadRoomByCode(
   const room = await prisma.room.findUnique({
     where: { code },
     include: {
-      members: { orderBy: { name: "asc" } },
+      members: {
+        orderBy: { name: "asc" },
+        include: {
+          // Only an email that actually went out counts as "Invited".
+          invites: {
+            where: { status: { in: ["SENT", "ACCEPTED"] } },
+            select: { id: true },
+            take: 1,
+          },
+        },
+      },
       expenses: {
         orderBy: [{ sortIndex: "asc" }, { createdAt: "desc" }],
         select: {
@@ -527,6 +556,9 @@ async function loadRoomByCode(
       name: member.name,
       pay: resolvePayDetails(member, profileByUser),
       payLocked: Boolean(member.userId && member.userId !== viewerUserId),
+      mine: Boolean(viewerUserId && member.userId === viewerUserId),
+      linked: Boolean(member.userId),
+      invited: member.invites.length > 0,
     })),
     // Include others' personal expenses (redacted) so bank FX calibration can
     // use them; home/settle UIs hide redacted rows from the main lists.
@@ -600,9 +632,150 @@ export const createRoom = createServerFn({ method: "POST" })
             },
           },
         })
+        if (ownerUserId) {
+          const seats = await prisma.member.findMany({
+            where: { roomId: room.id, NOT: { userId: ownerUserId } },
+            select: { id: true, name: true },
+          })
+          await afterPeopleAdded({
+            roomId: room.id,
+            userId: ownerUserId,
+            added: seats,
+            invites: data.invites,
+          })
+        }
         const loaded = await loadRoomByCode(room.code)
         if (!loaded) throw new Error("Failed to load room")
         return loaded
+      } catch (error) {
+        const isUnique =
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          (error as { code: string }).code === "P2002"
+        if (!isUnique) throw error
+      }
+    }
+    throw new Error("Could not allocate a room code")
+  })
+
+export type CreatedBillDto = {
+  room: RoomDto
+  /** The creator's seat, so this device can remember who it is. */
+  creatorMemberId: string
+}
+
+/**
+ * Starts a bill only once it has something in it: the people, and the ticket
+ * when there are items. One transaction, so a failed save leaves no empty bill.
+ */
+export const createBill = createServerFn({ method: "POST" })
+  .validator((data: unknown) => parseOrThrow(createBillSchema, data))
+  .handler(async ({ data }): Promise<CreatedBillDto> => {
+    limitWrites("create-bill")
+    const ownerUserId = await getAuthUserId()
+    const name = data.name.slice(0, 60)
+
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const code = generateRoomCode(7)
+      try {
+        const created = await prisma.$transaction(async (tx) => {
+          const room = await tx.room.create({
+            data: {
+              code,
+              name,
+              kind: "DINNER",
+              currency: data.currency,
+              currencies: [data.currency],
+              fxRates: {},
+              ...(ownerUserId ? { ownerUserId } : {}),
+            },
+          })
+          const realId = new Map<string, string>()
+          const seats: Array<{ id: string; name: string }> = []
+          for (const [index, person] of data.people.entries()) {
+            const member = await tx.member.create({
+              data: {
+                roomId: room.id,
+                name: person.name,
+                // The creator's seat carries their pay profile into this room.
+                ...(index === 0 && ownerUserId ? { userId: ownerUserId } : {}),
+              },
+              select: { id: true, name: true },
+            })
+            realId.set(person.draftId, member.id)
+            if (index > 0) seats.push(member)
+          }
+          const creatorMemberId = realId.get(data.people[0].draftId)!
+          const paidById = realId.get(data.paidByDraftId)!
+
+          if (data.payload) {
+            let items = data.payload.items
+            for (const [draftId, memberId] of realId) {
+              items = replaceMemberInItems(items, draftId, memberId)
+            }
+            const payload = { ...data.payload, items }
+            const split = computeDinnerSplit({
+              items: payload.items,
+              adjustments: payload.adjustments,
+              tip: payload.tip,
+              notedTotalCents: payload.notedTotalCents,
+            })
+            const memberIds = new Set(realId.values())
+            const shares = expenseSharesFromDinner(split)
+            if (shares.some((share) => !memberIds.has(share.memberId))) {
+              throw new Error("Share member is not on this bill")
+            }
+            const confirm =
+              split.canConfirm && split.totalCents > 0 && shares.length > 0
+            const expense = confirm
+              ? await tx.expense.create({
+                  data: {
+                    roomId: room.id,
+                    title: name.slice(0, 80) || "Bill",
+                    amountCents: split.totalCents,
+                    category: "Food",
+                    currency: data.currency,
+                    splitMode: "AMOUNT",
+                    isPersonal: false,
+                    paidById,
+                    sortIndex: 0,
+                    shares: {
+                      create: shares.map((share) => ({
+                        memberId: share.memberId,
+                        amountCents: share.amountCents,
+                        weight: null,
+                      })),
+                    },
+                  },
+                  select: { id: true },
+                })
+              : null
+            await tx.check.create({
+              data: {
+                roomId: room.id,
+                merchant: name,
+                currency: data.currency,
+                paidById,
+                isPrecuenta: data.isPrecuenta,
+                payload,
+                status: expense ? "CONFIRMED" : "DRAFT",
+                expenseId: expense?.id ?? null,
+              },
+            })
+          }
+          return { roomId: room.id, creatorMemberId, seats }
+        })
+
+        await afterPeopleAdded({
+          roomId: created.roomId,
+          userId: ownerUserId,
+          added: created.seats,
+          invites: data.invites,
+        })
+        const loaded = await loadRoomByCode(code, created.creatorMemberId)
+        if (!loaded) throw new Error("Failed to load bill")
+        return { room: loaded, creatorMemberId: created.creatorMemberId }
       } catch (error) {
         const isUnique =
           typeof error === "object" &&
@@ -636,7 +809,7 @@ export const joinRoom = createServerFn({ method: "POST" })
     )
     const authUserId = await getAuthUserId()
     if (match) {
-      if (!match.pay) await linkSeatToUser(existing.id, match.id, authUserId)
+      await linkSeatToUser(existing.id, match.id, authUserId)
       const room = await loadRoomByCode(data.code, match.id)
       if (!room) throw new Error("Trip not found")
       return { room, memberId: match.id }
@@ -677,7 +850,8 @@ export const addRoomMembers = createServerFn({ method: "POST" })
     })
     if (!room) throw new Error("Room not found")
     assertNotHousehold(room.kind)
-    assertHostDinnerEdit(room, await getAuthUserId())
+    const authUserId = await getAuthUserId()
+    assertHostDinnerEdit(room, authUserId)
 
     const existing = new Set(
       room.members.map((member) => member.name.toLowerCase())
@@ -690,8 +864,15 @@ export const addRoomMembers = createServerFn({ method: "POST" })
       toCreate.push(name)
     }
     if (toCreate.length > 0) {
-      await prisma.member.createMany({
+      const created = await prisma.member.createManyAndReturn({
         data: toCreate.map((name) => ({ roomId: room.id, name })),
+        select: { id: true, name: true },
+      })
+      await afterPeopleAdded({
+        roomId: room.id,
+        userId: authUserId,
+        added: created,
+        invites: data.invites,
       })
     }
 
@@ -840,7 +1021,31 @@ export const claimMemberById = createServerFn({ method: "POST" })
     assertNotHousehold(room.kind)
     const member = room.members.find((entry) => entry.id === data.memberId)
     if (!member) throw new Error("Member not found in this trip")
+    // Signed in: tie the seat to the account so the trip shows on Home anywhere.
+    await linkSeatToUser(room.id, member.id, await getAuthUserId())
     return { memberId: member.id, name: member.name }
+  })
+
+/**
+ * "That's not me": untie the signed-in account from its seat in a trip or
+ * bill, so picking another person can link that one instead.
+ */
+export const releaseMySeat = createServerFn({ method: "POST" })
+  .validator((data: unknown) => parseOrThrow(claimMemberSchema, data))
+  .handler(async ({ data }): Promise<{ released: boolean }> => {
+    const userId = await getAuthUserId()
+    if (!userId) return { released: false }
+    const room = await prisma.room.findUnique({
+      where: { code: data.code },
+      select: { id: true, kind: true },
+    })
+    if (!room) throw new Error("Trip not found")
+    assertNotHousehold(room.kind)
+    const result = await prisma.member.updateMany({
+      where: { id: data.memberId, roomId: room.id, userId },
+      data: { userId: null },
+    })
+    return { released: result.count > 0 }
   })
 
 export const addExpense = createServerFn({ method: "POST" })
@@ -1288,16 +1493,19 @@ export const listMyRooms = createServerFn({ method: "GET" }).handler(
   async (): Promise<OwnedRoomDto[]> => {
     const userId = await getAuthUserId()
     if (!userId) return []
+    // Seats invited with this account's email become theirs on first Home load.
+    await linkPendingSeatsForUser(userId).catch((error: unknown) => {
+      console.error("[invites] link pending seats failed", error)
+    })
     const rooms = await prisma.room.findMany({
       where: {
         AND: [
           {
             OR: [
               { ownerUserId: userId },
-              {
-                kind: "HOUSEHOLD",
-                members: { some: { userId } },
-              },
+              // Any room where this person has a seat: trips and bills too,
+              // so they don't depend on this device's recent list.
+              { members: { some: { userId } } },
             ],
           },
           { hides: { none: { userId } } },
@@ -1313,6 +1521,7 @@ export const listMyRooms = createServerFn({ method: "GET" }).handler(
         createdAt: true,
         currency: true,
         ownerUserId: true,
+        members: { where: { userId }, select: { id: true }, take: 1 },
       },
     })
     const householdIds = rooms
@@ -1356,6 +1565,7 @@ export const listMyRooms = createServerFn({ method: "GET" }).handler(
         kind,
         createdAt: room.createdAt.toISOString(),
         owned,
+        ...(room.members[0] ? { memberId: room.members[0].id } : {}),
       }
       if (kind !== "HOUSEHOLD") return base
       const ledger = ledgerById.get(room.id)

@@ -67,3 +67,37 @@ export function forgetInvite(code?: string) {
     // Nothing stored or storage blocked.
   }
 }
+
+const TOKEN_PREFIX = "split:invite-token:"
+
+/** Keep an email invite token across sign-in, so the seat is taken after it. */
+export function rememberInviteToken(code: string, token: string): void {
+  if (typeof window === "undefined") return
+  try {
+    window.localStorage.setItem(
+      `${TOKEN_PREFIX}${code.toUpperCase()}`,
+      JSON.stringify({ token, at: Date.now() })
+    )
+  } catch {
+    // Storage blocked: the email match on sign-in still links the seat.
+  }
+}
+
+/** Read and clear the stored token for this room. */
+export function takeInviteToken(code: string, now = Date.now()): string | null {
+  if (typeof window === "undefined") return null
+  const key = `${TOKEN_PREFIX}${code.toUpperCase()}`
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return null
+    window.localStorage.removeItem(key)
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== "object" || parsed === null) return null
+    const value = parsed as Record<string, unknown>
+    if (typeof value.token !== "string") return null
+    if (typeof value.at !== "number" || now - value.at > MAX_AGE_MS) return null
+    return value.token
+  } catch {
+    return null
+  }
+}

@@ -3,6 +3,7 @@ import { useRouterState } from "@tanstack/react-router"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ComputerIcon,
+  ContactBookIcon,
   Moon02Icon,
   Sun01Icon,
 } from "@hugeicons/core-free-icons"
@@ -40,6 +41,13 @@ export function AuthControls() {
           }}
         >
           <UserButton.MenuItems>
+            <UserButton.Link
+              label="Contacts"
+              labelIcon={
+                <HugeiconsIcon icon={ContactBookIcon} size={16} strokeWidth={2} />
+              }
+              href="/contacts"
+            />
             <UserButton.Action
               label={next.label}
               labelIcon={

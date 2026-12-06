@@ -7,6 +7,7 @@ import {
 } from "@hugeicons/core-free-icons"
 import { toast } from "sonner"
 
+import { EmailInviteSection } from "@/components/email-invite-section"
 import { Button } from "@/components/ui/button"
 import {
   Sheet,
@@ -19,6 +20,7 @@ import { copyText, shareOrCopyInvite } from "@/lib/invite-link"
 import { memberLink } from "@/lib/member-storage"
 import { parseRoomKind, roomKindNoun } from "@/lib/room-kind"
 import type { RoomKind } from "@/lib/room-kind"
+import type { RoomMemberDto } from "@/server/rooms"
 
 function joinHint(kind: RoomKind): string {
   switch (kind) {
@@ -43,12 +45,18 @@ export function InviteButton({
   name,
   kind,
   meName,
+  members,
+  viewerMemberId,
 }: {
   code: string
   name: string
   kind: RoomKind
   /** The viewer's seat name; adds "Copy my link" for trips and bills. */
   meName?: string | null
+  /** Room seats; adds "Invite by email" for those not on Split yet. */
+  members?: readonly RoomMemberDto[]
+  /** House actor seat, sent with invites for permission checks. */
+  viewerMemberId?: string | null
 }) {
   const parsed = parseRoomKind(kind)
   const noun = roomKindNoun(parsed)
@@ -100,7 +108,7 @@ export function InviteButton({
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent
           side="bottom"
-          className="pb-safe gap-0 rounded-t-3xl px-4 pt-5"
+          className="pb-safe max-h-[92dvh] gap-0 overflow-y-auto rounded-t-3xl px-4 pt-5"
         >
           <SheetHeader className="gap-1 p-0 text-left">
             <SheetTitle className="font-display text-[22px] font-bold tracking-tight">
@@ -147,6 +155,15 @@ export function InviteButton({
               {copied === "code" ? "Copied" : "Copy code"}
             </Button>
           </div>
+
+          {members ? (
+            <EmailInviteSection
+              code={code}
+              members={members}
+              viewerMemberId={viewerMemberId}
+              allowNew={parsed !== "HOUSEHOLD"}
+            />
+          ) : null}
 
           {meName ? (
             <div className="mt-5 border-t border-border pt-4">

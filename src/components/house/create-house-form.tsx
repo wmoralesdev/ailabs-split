@@ -34,6 +34,9 @@ import {
 } from "@/lib/landing-prefs"
 import { rememberMember } from "@/lib/member-storage"
 import { markInstallEligible } from "@/lib/pwa-install"
+import { invitesFor, parsePeopleDraft } from "@/lib/people-draft"
+import type { PersonInvite } from "@/lib/people-draft"
+import { useEmailInvites } from "@/lib/use-contacts"
 import { createHouse } from "@/server/houses"
 
 const houseSchema = z.object({
@@ -103,6 +106,10 @@ function CreateHouseFields({
   const [editMovedIn, setEditMovedIn] = useState(false)
   const [housemates, setHousemates] = useState<string[]>([])
   const [housemateDraft, setHousemateDraft] = useState("")
+  const [housemateEmails, setHousemateEmails] = useState<
+    Record<string, string>
+  >({})
+  const emailInvites = useEmailInvites()
   const currency = form.watch("currency")
 
   useEffect(() => {
@@ -130,6 +137,7 @@ function CreateHouseFields({
       creatorName: string
       joinedOn: string
       housemateNames: string[]
+      invites: PersonInvite[]
     }) => createHouse({ data }),
     onSuccess: async (room) => {
       const memberId = room.house?.viewer.memberId ?? room.members[0]?.id
@@ -154,12 +162,22 @@ function CreateHouseFields({
         onSubmit={form.handleSubmit((values) => {
           rememberName(values.creatorName)
           rememberCurrency(values.currency)
+          const typed = parsePeopleDraft(housemateDraft, [
+            values.creatorName,
+            ...housemates,
+          ])
+          const names = [...housemates, ...typed.names]
+          const emails = { ...housemateEmails }
+          for (const row of typed.invites) {
+            emails[row.name.toLowerCase()] = row.email
+          }
           mutation.mutate({
             name: values.name,
             currency: values.currency,
             creatorName: values.creatorName,
             joinedOn: values.joinedOn,
-            housemateNames: housemates,
+            housemateNames: names,
+            invites: emailInvites ? invitesFor(names, emails) : [],
           })
         })}
         className="flex flex-col gap-4"
@@ -212,8 +230,16 @@ function CreateHouseFields({
             draft={housemateDraft}
             onNamesChange={setHousemates}
             onDraftChange={setHousemateDraft}
-            placeholder="Ana"
-            hint="Add names now or share the code later."
+            placeholder={emailInvites ? "Name or email" : "Ana"}
+            hint={
+              emailInvites
+                ? "Tap a name to add their email and we'll send the invite."
+                : "Add names now or share the code later."
+            }
+            suggestContacts
+            {...(emailInvites
+              ? { emails: housemateEmails, onEmailsChange: setHousemateEmails }
+              : {})}
             fixed={
               form.watch("creatorName").trim()
                 ? [form.watch("creatorName").trim()]

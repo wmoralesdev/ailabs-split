@@ -35,6 +35,7 @@ model Room {
   checks               Check[]
   hides                RoomHide[]
   templates            RecurringTemplate[]
+  invites              Invite[]
 
   @@index([ownerUserId])
 }
@@ -78,6 +79,9 @@ model Member {
   payLabel                   String?
   // SAVINGS | CHECKING, optional.
   payAccountType             String?
+  // Email the seat was invited with (lowercased). A Clerk account with this
+  // verified email gets the seat linked, with or without opening the invite.
+  email                      String?
   createdAt                  DateTime            @default(now())
   room                       Room                @relation(fields: [roomId], references: [id], onDelete: Cascade)
   paidExpenses               Expense[]           @relation("ExpensePaidBy")
@@ -89,10 +93,12 @@ model Member {
   createdSettlements         Settlement[]        @relation("SettlementCreatedBy")
   templatesPaid              RecurringTemplate[] @relation("TemplatePaidBy")
   templateShares             RecurringShare[]
+  invites                    Invite[]
 
   @@unique([roomId, userId])
   @@index([roomId])
   @@index([userId])
+  @@index([email])
 }
 
 model Expense {
@@ -240,4 +246,48 @@ model RecurringOccurrence {
   expense           Expense?          @relation(fields: [expenseId], references: [id], onDelete: Cascade)
 
   @@unique([templateId, periodMonth])
+}
+
+// One email invite to one seat. Sent when the room is created, or when the
+// person is added (or given an email) later. Never sent again on its own.
+model Invite {
+  id              String    @id @default(cuid())
+  roomId          String
+  memberId        String
+  email           String
+  // Random, in the email link. Lets someone signed in with another email take the seat.
+  token           String    @unique
+  invitedByUserId String
+  // SENT | SKIPPED (email not configured) | FAILED | ACCEPTED
+  status          String    @default("SENT")
+  sesMessageId    String?
+  error           String?
+  createdAt       DateTime  @default(now())
+  acceptedAt      DateTime?
+  room            Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  member          Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([roomId])
+  @@index([memberId])
+  @@index([email])
+}
+
+// Someone's address book. Filled every time they add a person to a room
+// (by name or email) and by hand.
+model Contact {
+  id          String   @id @default(cuid())
+  ownerUserId String
+  name        String
+  // The email, or "name:<lowercased name>" when there is none. A name-only
+  // contact is upgraded in place when an email shows up for that name.
+  key         String
+  email       String?
+  // How many rooms this person was added to by the owner.
+  timesUsed   Int      @default(1)
+  lastUsedAt  DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  @@unique([ownerUserId, key])
+  @@index([ownerUserId])
+  @@index([ownerUserId, email])
 }

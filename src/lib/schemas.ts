@@ -1,5 +1,7 @@
 import { z } from "zod"
 
+import { isEmail, normalizeEmail } from "@/lib/email-address"
+
 import { HOUSE_CATEGORIES } from "./house-categories"
 import {
   PAY_ACCOUNT_MAX,
@@ -34,6 +36,20 @@ export const memberNameSchema = z
   .trim()
   .min(1, "Enter a name")
   .max(40, "Name is too long")
+
+export const emailSchema = z
+  .string()
+  .trim()
+  .max(254, "Email is too long")
+  .transform(normalizeEmail)
+  .refine(isEmail, "Check the email")
+
+/** People added by name who also got an email; matched to seats by name. */
+export const personInvitesSchema = z
+  .array(z.object({ name: memberNameSchema, email: emailSchema }))
+  .max(30)
+  .optional()
+  .default([])
 
 export const splitModeSchema = z.enum(["EQUAL", "PARTS", "AMOUNT"])
 export type SplitMode = z.infer<typeof splitModeSchema>
@@ -147,6 +163,7 @@ export const createRoomSchema = z
     currencies: z.array(currencyCodeSchema).optional().default([]),
     fxRates: z.record(currencyCodeSchema, z.number().positive()).optional(),
     memberNames: z.array(memberNameSchema).min(1, "Add your name"),
+    invites: personInvitesSchema,
     kind: roomKindSchema.optional().default("TRIP"),
   })
   .superRefine((value, ctx) => {
@@ -162,7 +179,29 @@ export const createRoomSchema = z
 export const addRoomMembersSchema = z.object({
   code: roomCodeSchema,
   names: z.array(memberNameSchema).min(1, "Add at least one name"),
+  invites: personInvitesSchema,
 })
+
+export const inviteRoomMembersSchema = z.object({
+  code: roomCodeSchema,
+  viewerMemberId: z.string().min(1).optional(),
+  invites: z
+    .array(z.object({ memberId: z.string().min(1), email: emailSchema }))
+    .min(1, "Add an email")
+    .max(30),
+})
+
+export const acceptInviteSchema = z.object({
+  token: z.string().trim().min(10).max(100),
+})
+
+export const saveContactSchema = z.object({
+  id: z.string().min(1).optional(),
+  name: memberNameSchema,
+  email: emailSchema.optional().or(z.literal("").transform(() => undefined)),
+})
+
+export const deleteContactSchema = z.object({ id: z.string().min(1) })
 
 export const renameRoomMemberSchema = z.object({
   code: roomCodeSchema,
@@ -209,6 +248,42 @@ export const upsertCheckSchema = z.object({
   isPrecuenta: z.boolean().default(false),
   payload: checkPayloadSchema,
 })
+
+/**
+ * A bill started without a ticket lives only on the device until it has
+ * something worth keeping. This creates the room, its people and (when there
+ * are items) the ticket in one go. People carry device-side ids that the
+ * payload's splits and `paidByDraftId` point at; the server swaps them.
+ */
+export const createBillSchema = z
+  .object({
+    name: z.string().trim().min(1, "Name the bill").max(60, "Name is too long"),
+    currency: currencyCodeSchema,
+    /** The creator first. */
+    people: z
+      .array(
+        z.object({ draftId: z.string().min(1).max(64), name: memberNameSchema })
+      )
+      .min(1, "Add your name")
+      .max(40, "Too many people"),
+    invites: personInvitesSchema,
+    paidByDraftId: z.string().min(1, "Pick who paid"),
+    isPrecuenta: z.boolean().default(false),
+    /** Absent when the bill starts from a scan: the photo fills it in after. */
+    payload: checkPayloadSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    const ids = new Set(value.people.map((person) => person.draftId))
+    if (ids.size !== value.people.length) {
+      ctx.addIssue({ code: "custom", message: "Duplicate person" })
+    }
+    if (!ids.has(value.paidByDraftId)) {
+      ctx.addIssue({ code: "custom", message: "Payer is not on this bill" })
+    }
+    if (value.payload && value.payload.items.length === 0) {
+      ctx.addIssue({ code: "custom", message: "Add the items" })
+    }
+  })
 
 export const confirmCheckSchema = z.object({
   code: roomCodeSchema,
@@ -258,6 +333,7 @@ export const createHouseSchema = z.object({
   creatorName: memberNameSchema,
   joinedOn: isoDateSchema.optional(),
   housemateNames: z.array(memberNameSchema).max(20).optional().default([]),
+  invites: personInvitesSchema,
 })
 
 export const claimHousemateSchema = z.object({
@@ -288,6 +364,7 @@ const houseActorSchema = z.object({
 export const addHousePeopleSchema = houseActorSchema.extend({
   names: z.array(memberNameSchema).min(1, "Add a name").max(20),
   isGuest: z.boolean(),
+  invites: personInvitesSchema,
 })
 
 export const renameHouseMemberSchema = houseActorSchema.extend({
