@@ -15,6 +15,7 @@ import {
   upsertCheckSchema,
 } from "@/lib/schemas"
 import { getAuthUserId } from "@/server/auth-user.server"
+import { notifyBillReady } from "@/server/notifications.server"
 import { checkToDto } from "@/server/rooms"
 import type { CheckDto } from "@/server/rooms"
 
@@ -308,6 +309,10 @@ export const confirmCheck = createServerFn({ method: "POST" })
       where: { id: check.id },
       data: { status: "CONFIRMED", expenseId },
     })
+    // Only the first confirm: saving edits to a confirmed bill re-runs this.
+    if (check.status !== "CONFIRMED") {
+      await notifyBillReady({ expenseId, actorUserId: await getAuthUserId() })
+    }
     return await loadCheckDto(check.id)
   })
 

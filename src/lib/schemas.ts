@@ -198,7 +198,8 @@ export const acceptInviteSchema = z.object({
 export const saveContactSchema = z.object({
   id: z.string().min(1).optional(),
   name: memberNameSchema,
-  email: emailSchema.optional().or(z.literal("").transform(() => undefined)),
+  /** Main first. Empty means no email. */
+  emails: z.array(emailSchema).max(5, "Up to 5 emails").default([]),
 })
 
 export const deleteContactSchema = z.object({ id: z.string().min(1) })

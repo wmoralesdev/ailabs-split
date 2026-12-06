@@ -74,6 +74,11 @@ import {
 } from "@/lib/schemas"
 import { getAuthUserId } from "@/server/auth-user.server"
 import { afterPeopleAdded } from "@/server/invites.server"
+import {
+  notifyHouseOwner,
+  notifyNewExpense,
+  notifyPayments,
+} from "@/server/notifications.server"
 import { getRoomByCode } from "@/server/rooms"
 import type { RoomDto } from "@/server/rooms"
 
@@ -586,6 +591,11 @@ export const transferHouse = createServerFn({ method: "POST" })
       where: { id: house.id },
       data: { ownerUserId: target.userId },
     })
+    await notifyHouseOwner({
+      roomId: house.id,
+      toUserId: target.userId,
+      actorUserId: await getAuthUserId(),
+    })
     return reloadHouse(house.code, data.viewerMemberId)
   })
 
@@ -654,7 +664,7 @@ export const addHouseCharge = createServerFn({ method: "POST" })
     })
     const sortIndex =
       minSort._min.sortIndex == null ? 0 : minSort._min.sortIndex - 1
-    await prisma.expense.create({
+    const charge = await prisma.expense.create({
       data: {
         roomId: house.id,
         title: data.title,
@@ -677,6 +687,10 @@ export const addHouseCharge = createServerFn({ method: "POST" })
           })),
         },
       },
+    })
+    await notifyNewExpense({
+      expenseId: charge.id,
+      actorUserId: actor.userId,
     })
     return reloadHouse(house.code, data.viewerMemberId)
   })
@@ -795,7 +809,7 @@ export const recordHousePayment = createServerFn({ method: "POST" })
         proofMimeType: stored.mimeType,
       }
     }
-    await prisma.settlement.create({
+    const payment = await prisma.settlement.create({
       data: {
         roomId: house.id,
         fromMemberId: data.fromMemberId,
@@ -805,6 +819,10 @@ export const recordHousePayment = createServerFn({ method: "POST" })
         createdByMemberId: actor.id,
         ...proof,
       },
+    })
+    await notifyPayments({
+      settlementIds: [payment.id],
+      actorUserId: actor.userId,
     })
     return reloadHouse(house.code, data.viewerMemberId)
   })

@@ -278,10 +278,13 @@ model Contact {
   id          String   @id @default(cuid())
   ownerUserId String
   name        String
-  // The email, or "name:<lowercased name>" when there is none. A name-only
-  // contact is upgraded in place when an email shows up for that name.
+  // The main email, or "name:<lowercased name>" when there is none. A
+  // name-only contact is upgraded in place when an email shows up for that name.
   key         String
+  // Main email (= emails[0]); invites and pickers use this one.
   email       String?
+  // Every address for this person, main first. Optional extras.
+  emails      String[] @default([])
   // How many rooms this person was added to by the owner.
   timesUsed   Int      @default(1)
   lastUsedAt  DateTime @default(now())
@@ -290,4 +293,13 @@ model Contact {
   @@unique([ownerUserId, key])
   @@index([ownerUserId])
   @@index([ownerUserId, email])
+}
+
+// Which emails an account wants. No row means every catalog default
+// (src/lib/email-notifications.ts). settings: { [id]: boolean }.
+model EmailPreference {
+  userId    String   @id
+  pausedAll Boolean  @default(false)
+  settings  Json     @default("{}")
+  updatedAt DateTime @updatedAt
 }

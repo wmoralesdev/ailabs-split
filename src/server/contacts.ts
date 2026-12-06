@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start"
 import type { ZodType } from "zod"
 
+import { contactEmails } from "@/lib/contact-search"
 import type { ContactDto } from "@/lib/contact-search"
 import { prisma } from "@/lib/prisma"
 import { assertRateLimit } from "@/lib/rate-limit"
@@ -25,6 +26,7 @@ function toDto(row: {
   id: string
   name: string
   email: string | null
+  emails: string[]
   timesUsed: number
   lastUsedAt: Date
 }): ContactDto {
@@ -32,6 +34,7 @@ function toDto(row: {
     id: row.id,
     name: row.name,
     email: row.email,
+    emails: contactEmails(row),
     timesUsed: row.timesUsed,
     lastUsedAt: row.lastUsedAt.toISOString(),
   }
@@ -62,16 +65,30 @@ export const saveContact = createServerFn({ method: "POST" })
       label: "contact changes",
     })
     const name = data.name.trim()
-    const email = data.email ?? null
+    // Main first, no repeats. The schema already normalized each one.
+    const emails = [...new Set(data.emails)]
+    const email = emails.at(0) ?? null
     const key = email ?? `name:${name.toLowerCase()}`
 
-    const clash = await prisma.contact.findUnique({
-      where: { ownerUserId_key: { ownerUserId: userId, key } },
+    const clash = await prisma.contact.findFirst({
+      where: {
+        ownerUserId: userId,
+        ...(data.id ? { id: { not: data.id } } : {}),
+        OR: [
+          { key },
+          ...(emails.length
+            ? [{ key: { in: emails } }, { emails: { hasSome: emails } }]
+            : []),
+        ],
+      },
     })
-    if (clash && clash.id !== data.id) {
+    if (clash) {
+      const shared = emails.find(
+        (address) => clash.key === address || clash.emails.includes(address)
+      )
       throw new Error(
-        email
-          ? "You already have a contact with that email"
+        shared
+          ? `${clash.name} already has ${shared}`
           : "You already have a contact with that name"
       )
     }
@@ -83,13 +100,13 @@ export const saveContact = createServerFn({ method: "POST" })
       if (!existing) throw new Error("Contact not found")
       const row = await prisma.contact.update({
         where: { id: existing.id },
-        data: { name, email, key },
+        data: { name, email, emails, key },
       })
       return toDto(row)
     }
 
     const row = await prisma.contact.create({
-      data: { ownerUserId: userId, name, email, key, timesUsed: 0 },
+      data: { ownerUserId: userId, name, email, emails, key, timesUsed: 0 },
     })
     return toDto(row)
   })

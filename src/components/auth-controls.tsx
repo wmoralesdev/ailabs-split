@@ -4,6 +4,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ComputerIcon,
   ContactBookIcon,
+  Mail01Icon,
   Moon02Icon,
   Sun01Icon,
 } from "@hugeicons/core-free-icons"
@@ -44,9 +45,20 @@ export function AuthControls() {
             <UserButton.Link
               label="Contacts"
               labelIcon={
-                <HugeiconsIcon icon={ContactBookIcon} size={16} strokeWidth={2} />
+                <HugeiconsIcon
+                  icon={ContactBookIcon}
+                  size={16}
+                  strokeWidth={2}
+                />
               }
               href="/contacts"
+            />
+            <UserButton.Link
+              label="Emails"
+              labelIcon={
+                <HugeiconsIcon icon={Mail01Icon} size={16} strokeWidth={2} />
+              }
+              href="/settings"
             />
             <UserButton.Action
               label={next.label}
