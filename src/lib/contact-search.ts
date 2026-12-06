@@ -2,9 +2,21 @@
 export type ContactDto = {
   id: string
   name: string
+  /** Main email, used for invites. Same as emails[0]. */
   email: string | null
+  /** Every address for this person, main first. */
+  emails: string[]
   timesUsed: number
   lastUsedAt: string
+}
+
+/** All of a contact's addresses, main first, even on rows saved before extras. */
+export function contactEmails(row: {
+  email: string | null
+  emails?: readonly string[] | null
+}): string[] {
+  const list = [...(row.email ? [row.email] : []), ...(row.emails ?? [])]
+  return [...new Set(list)]
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -20,20 +32,18 @@ export function contactScore(contact: ContactDto, now = Date.now()): number {
 }
 
 function fold(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .trim()
+  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim()
 }
 
 /** 3 = name starts with it, 2 = a word starts with it, 1 = contains, 0 = no. */
 function matchRank(contact: ContactDto, query: string): number {
   const name = fold(contact.name)
-  const email = contact.email ? fold(contact.email) : ""
-  if (name.startsWith(query) || email.startsWith(query)) return 3
+  const emails = contact.emails.map(fold)
+  if (name.startsWith(query) || emails.some((e) => e.startsWith(query))) {
+    return 3
+  }
   if (name.split(/\s+/).some((word) => word.startsWith(query))) return 2
-  if (name.includes(query) || email.includes(query)) return 1
+  if (name.includes(query) || emails.some((e) => e.includes(query))) return 1
   return 0
 }
 

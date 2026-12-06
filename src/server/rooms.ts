@@ -7,6 +7,7 @@ import {
   afterPeopleAdded,
   linkPendingSeatsForUser,
 } from "@/server/invites.server"
+import { notifyNewExpense, notifyPayments } from "@/server/notifications.server"
 import { assertHostDinnerEdit } from "@/lib/dinner-bill"
 import {
   computeDinnerSplit,
@@ -1113,6 +1114,10 @@ export const addExpense = createServerFn({ method: "POST" })
       },
     })
 
+    await notifyNewExpense({
+      expenseId: expense.id,
+      actorUserId: await getAuthUserId(),
+    })
     return expenseToDto(expense, room.currency, data.paidById)
   })
 
@@ -1308,6 +1313,10 @@ export const recordSettlement = createServerFn({ method: "POST" })
       },
     })
 
+    await notifyPayments({
+      settlementIds: [settlement.id],
+      actorUserId: await getAuthUserId(),
+    })
     return settlementToDto(settlement)
   })
 
@@ -1325,7 +1334,7 @@ export const recordSettlements = createServerFn({ method: "POST" })
       }
     }
 
-    return await prisma.$transaction(async (tx) => {
+    const recorded = await prisma.$transaction(async (tx) => {
       const created: RecordedSettlementDto[] = []
       for (const item of data.items) {
         if (item.fromMemberId === item.toMemberId) {
@@ -1376,6 +1385,11 @@ export const recordSettlements = createServerFn({ method: "POST" })
       }
       return created
     })
+    await notifyPayments({
+      settlementIds: recorded.map((row) => row.id),
+      actorUserId: await getAuthUserId(),
+    })
+    return recorded
   })
 
 export const getSettlementProof = createServerFn({ method: "GET" })

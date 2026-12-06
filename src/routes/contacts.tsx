@@ -2,7 +2,12 @@ import { useMemo, useState } from "react"
 import { Link, createFileRoute, redirect } from "@tanstack/react-router"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowLeft01Icon, Mail01Icon } from "@hugeicons/core-free-icons"
+import {
+  ArrowLeft01Icon,
+  Cancel01Icon,
+  Mail01Icon,
+  UserAdd01Icon,
+} from "@hugeicons/core-free-icons"
 import { toast } from "sonner"
 
 import { AuthControls } from "@/components/auth-controls"
@@ -12,7 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { searchContacts } from "@/lib/contact-search"
 import type { ContactDto } from "@/lib/contact-search"
-import { isEmail } from "@/lib/email-address"
+import { isEmail, normalizeEmail, parsePersonEntry } from "@/lib/email-address"
 import { contactKeys, useContacts } from "@/lib/use-contacts"
 import { deleteContact, saveContact } from "@/server/contacts"
 
@@ -37,6 +42,12 @@ function ContactsPage() {
     [contacts, query]
   )
 
+  // What the search box would become as a new contact, when nobody matches.
+  const suggestion = useMemo(
+    () => addSuggestion(contacts, shown, query),
+    [contacts, shown, query]
+  )
+
   return (
     <PageShell innerClassName="flex min-h-dvh flex-col pt-2 pb-10">
       <header className="flex h-11 items-center justify-between">
@@ -59,7 +70,13 @@ function ContactsPage() {
         and they get the invite.
       </p>
 
-      <div className="mt-5 flex gap-2">
+      <form
+        className="mt-5 flex gap-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (suggestion && !adding) setAdding(true)
+        }}
+      >
         <Label htmlFor="contact-search" className="sr-only">
           Search contacts
         </Label>
@@ -82,21 +99,33 @@ function ContactsPage() {
         >
           Add
         </Button>
-      </div>
+      </form>
 
       {adding ? (
         <ContactForm
           onDone={() => setAdding(false)}
-          initial={{ name: query.trim(), email: "" }}
+          onSaved={() => setQuery("")}
+          initial={draftFromQuery(query)}
+        />
+      ) : suggestion ? (
+        <AddSuggestion
+          suggestion={suggestion}
+          onAdded={() => setQuery("")}
+          onEdit={() => {
+            setAdding(true)
+            setEditingId(null)
+          }}
         />
       ) : null}
 
-      {shown.length === 0 && !adding ? (
-        <p className="mt-8 text-center text-[15px] text-muted-foreground">
-          {contacts.length === 0
-            ? "No contacts yet. They show up as you add people."
-            : "No one matches that."}
-        </p>
+      {shown.length === 0 ? (
+        suggestion || adding ? null : (
+          <p className="mt-8 text-center text-[15px] text-muted-foreground">
+            {contacts.length === 0
+              ? "No contacts yet. They show up as you add people."
+              : "No one matches that."}
+          </p>
+        )
       ) : (
         <ul className="surface mt-4 flex flex-col px-4">
           {shown.map((contact) => (
@@ -107,7 +136,7 @@ function ContactsPage() {
               {editingId === contact.id ? (
                 <ContactForm
                   contact={contact}
-                  initial={{ name: contact.name, email: contact.email ?? "" }}
+                  initial={{ name: contact.name, emails: contact.emails }}
                   onDone={() => setEditingId(null)}
                 />
               ) : (
@@ -123,8 +152,15 @@ function ContactsPage() {
                     <span className="block truncate text-[16px] font-medium">
                       {contact.name}
                     </span>
-                    <span className="block truncate text-[13px] text-muted-foreground">
-                      {contact.email ?? "No email"}
+                    <span className="flex min-w-0 items-baseline gap-1.5 text-[13px] text-muted-foreground">
+                      <span className="truncate">
+                        {contact.email ?? "No email"}
+                      </span>
+                      {contact.emails.length > 1 ? (
+                        <span className="shrink-0 tabular-nums">
+                          +{contact.emails.length - 1}
+                        </span>
+                      ) : null}
                     </span>
                   </span>
                   {contact.email ? (
@@ -150,23 +186,126 @@ function ContactsPage() {
   )
 }
 
+type Suggestion = { name: string; email?: string }
+
+/** Prefill for the add form: a typed email fills the email field too. */
+function draftFromQuery(query: string): { name: string; emails: string[] } {
+  const entry = parsePersonEntry(query)
+  return { name: entry?.name ?? "", emails: entry?.email ? [entry.email] : [] }
+}
+
+/**
+ * Offer to add what was typed when it isn't already a contact: always when
+ * nothing matches, and for an email no saved contact has (even if names
+ * partly match).
+ */
+function addSuggestion(
+  contacts: readonly ContactDto[],
+  shown: readonly ContactDto[],
+  query: string
+): Suggestion | null {
+  const entry = parsePersonEntry(query)
+  if (!entry) return null
+  if (entry.email) {
+    const email = normalizeEmail(entry.email)
+    const taken = contacts.some((c) => c.emails.includes(email))
+    return taken ? null : entry
+  }
+  if (shown.length > 0) return null
+  const name = entry.name.toLowerCase()
+  return contacts.some((c) => c.name.toLowerCase() === name) ? null : entry
+}
+
+function AddSuggestion({
+  suggestion,
+  onAdded,
+  onEdit,
+}: {
+  suggestion: Suggestion
+  onAdded: () => void
+  onEdit: () => void
+}) {
+  const queryClient = useQueryClient()
+  const add = useMutation({
+    mutationFn: () =>
+      saveContact({
+        data: {
+          name: suggestion.name,
+          emails: suggestion.email ? [suggestion.email] : [],
+        },
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: contactKeys.all })
+      toast.success(`${suggestion.name} added`)
+      onAdded()
+    },
+    onError: (err) =>
+      toast.error(err instanceof Error ? err.message : "Could not add"),
+  })
+
+  return (
+    <div className="surface mt-4 flex flex-col gap-3 p-4">
+      <p className="text-[15px] text-muted-foreground">
+        {suggestion.email
+          ? "That email isn’t in your contacts yet."
+          : "No one by that name yet."}
+      </p>
+      <div className="flex items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <HugeiconsIcon icon={UserAdd01Icon} size={18} strokeWidth={2} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[16px] font-medium">
+            {suggestion.name}
+          </span>
+          <span className="block truncate text-[13px] text-muted-foreground">
+            {suggestion.email ?? "No email"}
+          </span>
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          disabled={add.isPending}
+          onClick={() => add.mutate()}
+        >
+          Add {suggestion.name}
+        </Button>
+        <Button type="button" variant="ghost" onClick={onEdit}>
+          Edit first
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** Up to this many addresses per contact. Matches the server schema. */
+const MAX_EMAILS = 5
+
 function ContactForm({
   contact,
   initial,
   onDone,
+  onSaved,
 }: {
   contact?: ContactDto
-  initial: { name: string; email: string }
+  initial: { name: string; emails: readonly string[] }
   onDone: () => void
+  onSaved?: () => void
 }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(initial.name)
-  const [email, setEmail] = useState(initial.email)
+  // Always at least one field; the first one is the main email.
+  const [emails, setEmails] = useState<string[]>(
+    initial.emails.length ? [...initial.emails] : [""]
+  )
   const [error, setError] = useState<string | null>(null)
   const idBase = contact?.id ?? "new"
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: contactKeys.all })
+
+  const filled = emails.map((value) => value.trim()).filter(Boolean)
 
   const save = useMutation({
     mutationFn: () =>
@@ -174,11 +313,12 @@ function ContactForm({
         data: {
           ...(contact ? { id: contact.id } : {}),
           name,
-          email: email.trim(),
+          emails: filled,
         },
       }),
     onSuccess: async () => {
       await refresh()
+      onSaved?.()
       onDone()
     },
     onError: (err) =>
@@ -199,13 +339,32 @@ function ContactForm({
       setError(err instanceof Error ? err.message : "Could not delete"),
   })
 
+  function setEmailAt(index: number, value: string) {
+    setEmails((current) =>
+      current.map((entry, i) => (i === index ? value : entry))
+    )
+  }
+
+  function removeEmailAt(index: number) {
+    setEmails((current) => {
+      const next = current.filter((_, i) => i !== index)
+      return next.length ? next : [""]
+    })
+  }
+
   function submit() {
     if (!name.trim()) {
       setError("Enter a name")
       return
     }
-    if (email.trim() && !isEmail(email)) {
-      setError("Check the email")
+    const bad = filled.find((value) => !isEmail(value))
+    if (bad) {
+      setError(`Check ${bad}`)
+      return
+    }
+    const normalized = filled.map(normalizeEmail)
+    if (new Set(normalized).size !== normalized.length) {
+      setError("That email is in the list twice")
       return
     }
     setError(null)
@@ -232,18 +391,45 @@ function ContactForm({
         autoComplete="off"
         onChange={(event) => setName(event.target.value)}
       />
-      <Label htmlFor={`contact-email-${idBase}`} className="mt-1">
-        Email (optional)
+      <Label htmlFor={`contact-email-${idBase}-0`} className="mt-1">
+        {emails.length > 1
+          ? "Emails (the first one gets invites)"
+          : "Email (optional)"}
       </Label>
-      <Input
-        id={`contact-email-${idBase}`}
-        type="email"
-        inputMode="email"
-        autoComplete="off"
-        placeholder="name@email.com"
-        value={email}
-        onChange={(event) => setEmail(event.target.value)}
-      />
+      {emails.map((value, index) => (
+        <div key={index} className="flex items-center gap-1">
+          <Input
+            id={`contact-email-${idBase}-${index}`}
+            type="email"
+            inputMode="email"
+            autoComplete="off"
+            placeholder={index === 0 ? "name@email.com" : "Another email"}
+            aria-label={index === 0 ? undefined : `Email ${index + 1}`}
+            value={value}
+            onChange={(event) => setEmailAt(index, event.target.value)}
+            className="min-w-0 flex-1"
+          />
+          {emails.length > 1 || value ? (
+            <button
+              type="button"
+              aria-label={`Remove ${value.trim() || "this email"}`}
+              className="icon-hit size-10 shrink-0 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => removeEmailAt(index)}
+            >
+              <HugeiconsIcon icon={Cancel01Icon} size={16} strokeWidth={2} />
+            </button>
+          ) : null}
+        </div>
+      ))}
+      {emails.length < MAX_EMAILS && emails.every((value) => value.trim()) ? (
+        <button
+          type="button"
+          className="self-start py-1 text-[15px] text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => setEmails((current) => [...current, ""])}
+        >
+          Add another email
+        </button>
+      ) : null}
       {error ? (
         <p className="text-[13px] text-destructive" role="alert">
           {error}

@@ -1,4 +1,5 @@
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2"
+import { getRequestHeader } from "@tanstack/react-start/server"
 
 export type OutgoingEmail = {
   to: string
@@ -87,4 +88,27 @@ export async function sendEmail(message: OutgoingEmail): Promise<SendResult> {
     console.error(`[email] SES send failed: ${text}`)
     return { status: "FAILED", error: text.slice(0, 500) }
   }
+}
+
+const FALLBACK_ORIGIN = "https://split.ailabs.sv"
+
+/**
+ * Where links in emails point. Production never trusts the request host
+ * (the link carries the token): APP_URL or the fixed origin.
+ */
+export function appOrigin(): string {
+  const fromEnv = process.env.APP_URL?.trim()
+  if (fromEnv) return fromEnv.replace(/\/+$/, "")
+  if (process.env.NODE_ENV === "production") return FALLBACK_ORIGIN
+  try {
+    const host =
+      getRequestHeader("x-forwarded-host") ?? getRequestHeader("host")
+    if (host) {
+      const local = /^(localhost|127\.|0\.0\.0\.0)/.test(host)
+      return `${local ? "http" : "https"}://${host}`
+    }
+  } catch {
+    // Outside a request (tests, scripts).
+  }
+  return FALLBACK_ORIGIN
 }

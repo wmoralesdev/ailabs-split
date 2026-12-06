@@ -37,7 +37,10 @@ export async function findUserIdByEmail(email: string): Promise<string | null> {
       if (!id) continue
       const mapped = mapDevUserId(id)
       // A test-instance id that maps to nothing must never land on a prod row.
-      if (process.env.CLERK_SECRET_KEY?.startsWith("sk_test_") && mapped === id) {
+      if (
+        process.env.CLERK_SECRET_KEY?.startsWith("sk_test_") &&
+        mapped === id
+      ) {
         return null
       }
       return mapped
@@ -56,5 +59,22 @@ export async function verifiedEmailsForUser(userId: string): Promise<string[]> {
     return verified(user.emailAddresses)
   } catch {
     return []
+  }
+}
+
+/** Where an account's emails go: its verified primary address, else null. */
+export async function primaryEmailForUser(
+  userId: string
+): Promise<string | null> {
+  if (!clerkLookupsEnabled()) return null
+  try {
+    const user = await clerkClient().users.getUser(userId)
+    const primary = user.emailAddresses.find(
+      (entry) => entry.id === user.primaryEmailAddressId
+    )
+    if (primary?.verification?.status !== "verified") return null
+    return normalizeEmail(primary.emailAddress)
+  } catch {
+    return null
   }
 }

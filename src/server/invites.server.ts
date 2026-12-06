@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
-import { getRequestHeader } from "@tanstack/react-start/server"
 
 import { normalizeEmail } from "@/lib/email-address"
+import { emailAllowed } from "@/lib/email-notifications"
 import { buildInviteEmail, sumByCurrency } from "@/lib/invite-email"
 import type { InviteSummary } from "@/lib/invite-email"
 import { prisma } from "@/lib/prisma"
@@ -10,29 +10,8 @@ import {
   findUserIdByEmail,
   verifiedEmailsForUser,
 } from "@/server/clerk-users.server"
-import { emailConfigured, sendEmail } from "@/server/email.server"
-
-const FALLBACK_ORIGIN = "https://split.ailabs.sv"
-
-/**
- * Where links in emails point. Production never trusts the request host
- * (the link carries the token): APP_URL or the fixed origin.
- */
-function appOrigin(): string {
-  const fromEnv = process.env.APP_URL?.trim()
-  if (fromEnv) return fromEnv.replace(/\/+$/, "")
-  if (process.env.NODE_ENV === "production") return FALLBACK_ORIGIN
-  try {
-    const host = getRequestHeader("x-forwarded-host") ?? getRequestHeader("host")
-    if (host) {
-      const local = /^(localhost|127\.|0\.0\.0\.0)/.test(host)
-      return `${local ? "http" : "https"}://${host}`
-    }
-  } catch {
-    // Outside a request (tests, scripts).
-  }
-  return FALLBACK_ORIGIN
-}
+import { appOrigin, emailConfigured, sendEmail } from "@/server/email.server"
+import { loadEmailPrefs } from "@/server/notifications.server"
 
 function contactKey(name: string, email?: string | null): string {
   return email ? normalizeEmail(email) : `name:${name.trim().toLowerCase()}`
@@ -54,8 +33,12 @@ export async function rememberContacts(
     const nameKey = contactKey(name)
     try {
       if (email) {
-        const byEmail = await prisma.contact.findUnique({
-          where: { ownerUserId_key: { ownerUserId, key: email } },
+        // The main email or any extra one on a contact.
+        const byEmail = await prisma.contact.findFirst({
+          where: {
+            ownerUserId,
+            OR: [{ key: email }, { emails: { has: email } }],
+          },
         })
         if (byEmail) {
           await prisma.contact.update({
@@ -73,6 +56,7 @@ export async function rememberContacts(
             data: {
               key: email,
               email,
+              emails: [email],
               timesUsed: { increment: 1 },
               lastUsedAt: now,
             },
@@ -80,7 +64,7 @@ export async function rememberContacts(
           continue
         }
         await prisma.contact.create({
-          data: { ownerUserId, name, key: email, email },
+          data: { ownerUserId, name, key: email, email, emails: [email] },
         })
         continue
       }
@@ -247,8 +231,9 @@ export async function inviteSeats(input: {
     })
 
     let linked = Boolean(member.userId)
+    let accountId = member.userId
     if (!member.userId) {
-      const accountId = await findUserIdByEmail(email)
+      accountId = await findUserIdByEmail(email)
       if (accountId && accountId !== input.inviterUserId) {
         linked = await linkSeat(room.id, member.id, accountId)
         if (linked) member.userId = accountId
@@ -264,7 +249,11 @@ export async function inviteSeats(input: {
       continue
     }
 
-    if (!emailConfigured()) {
+    // An account that turned invites off still gets the seat, just no email.
+    const optedOut =
+      accountId !== null &&
+      !emailAllowed(await loadEmailPrefs(accountId), "invites")
+    if (!emailConfigured() || optedOut) {
       outcomes.push({ memberId: member.id, status: "LINKED_ONLY", linked })
       continue
     }
@@ -287,7 +276,9 @@ export async function inviteSeats(input: {
       },
     })
     const url = `${appOrigin()}/r/${room.code}?invite=${encodeURIComponent(token)}`
-    const message = buildInviteEmail(buildSummary(room, inviterName, member, url))
+    const message = buildInviteEmail(
+      buildSummary(room, inviterName, member, url)
+    )
     const result = await sendEmail({ to: email, ...message })
     switch (result.status) {
       case "SENT":
