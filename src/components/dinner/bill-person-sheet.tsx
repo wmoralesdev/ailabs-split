@@ -26,7 +26,8 @@ type BillPersonSheetProps = {
   onOpenChange: (open: boolean) => void
   onRename: (name: string) => void
   onRemove: () => void
-  onPayDetails: () => void
+  /** Absent on a bill that is not saved yet: pay details live on a seat. */
+  onPayDetails?: () => void
 }
 
 function assignedContext(count: number, amountCents: number, currency: string) {
@@ -133,7 +134,12 @@ export function BillPersonSheet({
                   {blockReason}
                 </p>
               ) : null}
-              <PayDetailsRow pay={member.pay ?? null} onClick={onPayDetails} />
+              {onPayDetails ? (
+                <PayDetailsRow
+                  pay={member.pay ?? null}
+                  onClick={onPayDetails}
+                />
+              ) : null}
             </div>
 
             <SheetFooter className="pb-safe border-t border-border px-4 pt-3">

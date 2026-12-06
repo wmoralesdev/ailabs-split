@@ -15,6 +15,7 @@ import {
 
 import { ChipRow, EveryoneChip } from "@/components/chip-row"
 import { BillPeople } from "@/components/dinner/bill-people"
+import type { LocalBillPeople } from "@/components/dinner/bill-people"
 import { DinnerNameField } from "@/components/dinner/dinner-name"
 import { ItemSplitSheet } from "@/components/dinner/item-split-sheet"
 import { LineQtyName } from "@/components/dinner/line-qty-name"
@@ -72,14 +73,38 @@ import type { CheckDto, RoomDto } from "@/server/rooms"
 
 type Phase = "review" | "assign"
 
+/** What a bill not saved yet keeps between edits. */
+export type CheckEditorDraftState = {
+  name: string
+  paidById: string
+  isPrecuenta: boolean
+  payload: CheckPayload
+}
+
+/**
+ * A bill with no room yet. The editor works the same; people stay on the
+ * device and the first save or scan creates the room.
+ */
+export type CheckEditorDraft = {
+  initial: CheckEditorDraftState
+  people: LocalBillPeople
+  onChange: (state: CheckEditorDraftState) => void
+  /** Creates the room and the ticket, then leaves the editor. */
+  onSave: (state: CheckEditorDraftState) => Promise<CheckDto["status"]>
+  /** Creates the room and hands the photo over to it. */
+  onScan: (file: File, state: CheckEditorDraftState) => Promise<void>
+}
+
 export function CheckEditor({
   room,
   selfMemberId,
   check,
+  draft,
 }: {
   room: RoomDto
   selfMemberId: string
   check: CheckDto | null
+  draft?: CheckEditorDraft
 }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -89,23 +114,39 @@ export function CheckEditor({
   const fd = currencyFractionDigits(room.currency)
 
   const [checkId, setCheckId] = useState<string | null>(check?.id ?? null)
-  const [billName, setBillName] = useState(room.name)
+  const [billName, setBillName] = useState(draft?.initial.name ?? room.name)
   const savedNameRef = useRef(room.name)
-  const [isPrecuenta, setIsPrecuenta] = useState(check?.isPrecuenta ?? false)
+  const [isPrecuenta, setIsPrecuenta] = useState(
+    draft?.initial.isPrecuenta ?? check?.isPrecuenta ?? false
+  )
   const [paidById, setPaidById] = useState(
-    check?.paidById ??
+    draft?.initial.paidById ??
+      check?.paidById ??
       (room.members.some((member) => member.id === selfMemberId)
         ? selfMemberId
         : (room.members[0]?.id ?? ""))
   )
   const [payload, setPayload] = useState<CheckPayload>(() => {
-    const source = check?.payload ?? emptyCheckPayload()
+    const source = draft?.initial.payload ?? check?.payload ?? emptyCheckPayload()
     return { ...source, items: payableBillItems(source.items) }
   })
+  const draftState: CheckEditorDraftState = {
+    name: billName,
+    paidById,
+    isPrecuenta,
+    payload,
+  }
+  const onDraftChange = draft?.onChange
+  useEffect(() => {
+    onDraftChange?.({ name: billName, paidById, isPrecuenta, payload })
+  }, [onDraftChange, billName, paidById, isPrecuenta, payload])
   const [phase, setPhase] = useState<Phase>("assign")
   const itemNameRef = useRef<HTMLInputElement>(null)
   const [ocrPending, setOcrPending] = useState(
-    () => !check && (hasPendingScan(room.code) || hasPendingTicket(room.code))
+    () =>
+      !draft &&
+      !check &&
+      (hasPendingScan(room.code) || hasPendingTicket(room.code))
   )
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
   const [newName, setNewName] = useState("")
@@ -158,11 +199,12 @@ export function CheckEditor({
    * it also becomes the bill everyone owes against.
    */
   const saveMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (): Promise<CheckDto["status"]> => {
       if (readOnly) {
         throw new Error("Only the person who started this can edit it")
       }
       const name = (billName.trim() || room.name.trim() || "Bill").slice(0, 60)
+      if (draft) return await draft.onSave({ ...draftState, name })
       const saved = await upsertCheck({
         data: {
           code: room.code,
@@ -175,21 +217,24 @@ export function CheckEditor({
       })
       setCheckId(saved.id)
       if (split.canConfirm && saved.status !== "CONFIRMED") {
-        return await confirmCheck({
+        const confirmed = await confirmCheck({
           data: { code: room.code, checkId: saved.id },
         })
+        return confirmed.status
       }
-      return saved
+      return saved.status
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (status) => {
       const left = split.unassignedItemIds.length
       toast.success(
-        saved.status === "CONFIRMED"
+        status === "CONFIRMED"
           ? "Ticket saved"
           : left > 0
             ? `Ticket saved · ${left} ${left === 1 ? "item" : "items"} to assign`
             : "Ticket saved"
       )
+      // The draft already moved to its new room.
+      if (draft) return
       // Leave /check before invalidate; the index route redirects to the
       // saved bill and would win a race against this home navigation.
       await navigate({ to: "/r/$code", params: { code: room.code } })
@@ -200,20 +245,20 @@ export function CheckEditor({
     },
   })
 
-  function applyOcrDraft(draft: OcrDraft, nameFromTicket: boolean) {
-    const next = draft.check
-      ? checkPayloadFromOcr(draft.check)
+  function applyOcrDraft(ocr: OcrDraft, nameFromTicket: boolean) {
+    const next = ocr.check
+      ? checkPayloadFromOcr(ocr.check)
       : emptyCheckPayload()
     setPayload(next)
-    const place = tidyPlaceName(draft.check?.merchant ?? draft.title ?? "")
-    if (place && ocrSeedsBillName(room.name, nameFromTicket)) {
+    const place = tidyPlaceName(ocr.check?.merchant ?? ocr.title ?? "")
+    if (!draft && place && ocrSeedsBillName(room.name, nameFromTicket)) {
       const nextName = place.slice(0, 60)
       setBillName(nextName)
       void renameRoom({ data: { code: room.code, name: nextName } })
         .then(invalidate)
         .catch(() => undefined)
     }
-    if (draft.check?.isPrecuenta) setIsPrecuenta(true)
+    if (ocr.check?.isPrecuenta) setIsPrecuenta(true)
     setPhase(next.items.length > 0 ? "review" : "assign")
   }
 
@@ -238,6 +283,18 @@ export function CheckEditor({
     if (!onlineManager.isOnline()) {
       setOcrPending(false)
       toast.error("Scanning needs a connection")
+      return
+    }
+    if (draft) {
+      setOcrPending(true)
+      try {
+        await draft.onScan(file, draftState)
+      } catch (error) {
+        setOcrPending(false)
+        toast.error(
+          error instanceof Error ? error.message : "Could not start the bill"
+        )
+      }
       return
     }
     await awaitOcrDraft(
@@ -268,7 +325,7 @@ export function CheckEditor({
   }, [room.name])
 
   useEffect(() => {
-    if (check || pendingTaken.current) return
+    if (draft || check || pendingTaken.current) return
     pendingTaken.current = true
     const scan = takePendingScan(room.code)
     if (scan) {
@@ -439,6 +496,7 @@ export function CheckEditor({
             onChange={setBillName}
             id="dinner-name-review"
             readOnly={readOnly}
+            local={Boolean(draft)}
           />
           {isPrecuenta ? (
             <p className="text-sm text-muted-foreground">Marked as precuenta</p>
@@ -472,6 +530,7 @@ export function CheckEditor({
           onChange={setBillName}
           id="dinner-name-assign"
           readOnly={readOnly}
+          local={Boolean(draft)}
           variant="title"
         />
         <p className="mt-0.5 text-[15px] text-muted-foreground tabular-nums">
@@ -514,6 +573,7 @@ export function CheckEditor({
             setPayload((prev) => ({ ...prev, items: nextItems }))
           }
           readOnly={readOnly}
+          local={draft?.people}
         />
 
         <section aria-labelledby="items-heading">

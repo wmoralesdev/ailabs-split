@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/field"
 import { Form, FormField } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
-import { Spinner } from "@/components/ui/spinner"
+import { startBillDraft } from "@/lib/bill-draft"
 import type { CompressedImage } from "@/lib/compress-image"
 import { nextCreatorName } from "@/lib/clerk-display-name"
 import {
@@ -136,7 +136,17 @@ function CreateDinnerFields({
     const creatorName = values.creatorName.trim()
     rememberName(creatorName)
     rememberCurrency(values.currency)
-    const compressed = ticket ? compressTicketNow(ticket) : undefined
+    if (!ticket) {
+      // Typed by hand: nothing is saved until the bill has items or people.
+      startBillDraft({
+        name: defaultDinnerName(),
+        currency: values.currency,
+        creatorName,
+      })
+      void navigate({ to: "/bill/new" })
+      return
+    }
+    const compressed = compressTicketNow(ticket)
     mutation.mutate({
       creatorName,
       currency: values.currency,
@@ -240,7 +250,6 @@ function CreateDinnerFields({
           disabled={mutation.isPending}
           className="text-action gap-1.5 self-center text-[15px]"
         >
-          {mutation.isPending && !scanning ? <Spinner /> : null}
           Create without a ticket
         </button>
       </form>

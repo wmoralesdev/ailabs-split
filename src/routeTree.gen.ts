@@ -10,8 +10,10 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ContactsRouteImport } from './routes/contacts'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as BillNewRouteImport } from './routes/bill.new'
 import { Route as RCodeRouteImport } from './routes/r.$code'
 import { Route as SignInSsoCallbackRouteImport } from './routes/sign-in_.sso-callback'
 import { Route as RCodeIndexRouteImport } from './routes/r.$code/index'
@@ -28,6 +30,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ContactsRoute = ContactsRouteImport.update({
+  id: '/contacts',
+  path: '/contacts',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignInRoute = SignInRouteImport.update({
   id: '/sign-in',
   path: '/sign-in',
@@ -36,6 +43,11 @@ const SignInRoute = SignInRouteImport.update({
 const SignUpRoute = SignUpRouteImport.update({
   id: '/sign-up',
   path: '/sign-up',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BillNewRoute = BillNewRouteImport.update({
+  id: '/bill/new',
+  path: '/bill/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RCodeRoute = RCodeRouteImport.update({
@@ -91,8 +103,10 @@ const RCodeCheckCheckIdRoute = RCodeCheckCheckIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/contacts': typeof ContactsRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/bill/new': typeof BillNewRoute
   '/r/$code': typeof RCodeRouteWithChildren
   '/sign-in/sso-callback': typeof SignInSsoCallbackRoute
   '/r/$code/check': typeof RCodeCheckRouteWithChildren
@@ -106,8 +120,10 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/contacts': typeof ContactsRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/bill/new': typeof BillNewRoute
   '/sign-in/sso-callback': typeof SignInSsoCallbackRoute
   '/r/$code/new': typeof RCodeNewRoute
   '/r/$code/people': typeof RCodePeopleRoute
@@ -120,8 +136,10 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/contacts': typeof ContactsRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/bill/new': typeof BillNewRoute
   '/r/$code': typeof RCodeRouteWithChildren
   '/sign-in_/sso-callback': typeof SignInSsoCallbackRoute
   '/r/$code/check': typeof RCodeCheckRouteWithChildren
@@ -137,8 +155,10 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/contacts'
     | '/sign-in'
     | '/sign-up'
+    | '/bill/new'
     | '/r/$code'
     | '/sign-in/sso-callback'
     | '/r/$code/check'
@@ -152,8 +172,10 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/contacts'
     | '/sign-in'
     | '/sign-up'
+    | '/bill/new'
     | '/sign-in/sso-callback'
     | '/r/$code/new'
     | '/r/$code/people'
@@ -165,8 +187,10 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/contacts'
     | '/sign-in'
     | '/sign-up'
+    | '/bill/new'
     | '/r/$code'
     | '/sign-in_/sso-callback'
     | '/r/$code/check'
@@ -181,8 +205,10 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ContactsRoute: typeof ContactsRoute
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
+  BillNewRoute: typeof BillNewRoute
   RCodeRoute: typeof RCodeRouteWithChildren
   SignInSsoCallbackRoute: typeof SignInSsoCallbackRoute
 }
@@ -194,6 +220,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/contacts': {
+      id: '/contacts'
+      path: '/contacts'
+      fullPath: '/contacts'
+      preLoaderRoute: typeof ContactsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-in': {
@@ -208,6 +241,13 @@ declare module '@tanstack/react-router' {
       path: '/sign-up'
       fullPath: '/sign-up'
       preLoaderRoute: typeof SignUpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bill/new': {
+      id: '/bill/new'
+      path: '/bill/new'
+      fullPath: '/bill/new'
+      preLoaderRoute: typeof BillNewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/r/$code': {
@@ -319,8 +359,10 @@ const RCodeRouteWithChildren = RCodeRoute._addFileChildren(RCodeRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ContactsRoute: ContactsRoute,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
+  BillNewRoute: BillNewRoute,
   RCodeRoute: RCodeRouteWithChildren,
   SignInSsoCallbackRoute: SignInSsoCallbackRoute,
 }

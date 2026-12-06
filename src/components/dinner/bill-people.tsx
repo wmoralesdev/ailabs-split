@@ -17,7 +17,6 @@ import {
   unassignItemsForMember,
 } from "@/lib/dinner-split"
 import type { LineItem } from "@/lib/dinner-split"
-import { mergeNames } from "@/lib/landing-prefs"
 import { roomKeys } from "@/lib/room-query"
 import {
   addRoomMembers,
@@ -25,6 +24,10 @@ import {
   renameRoomMember,
 } from "@/server/rooms"
 import type { RoomDto } from "@/server/rooms"
+import { ContactSuggestions } from "@/components/contact-suggestions"
+import { parsePeopleDraft } from "@/lib/people-draft"
+import type { PersonInvite } from "@/lib/people-draft"
+import { useEmailInvites } from "@/lib/use-contacts"
 
 function removeBlockReason({
   memberId,
@@ -64,6 +67,13 @@ function removeBlockReason({
   return null
 }
 
+/** People on a bill that is not saved yet: kept on the device, no server. */
+export type LocalBillPeople = {
+  add: (input: { names: string[]; invites: PersonInvite[] }) => void
+  rename: (memberId: string, name: string) => void
+  remove: (memberId: string) => void
+}
+
 /** Who is at the table and who paid, edited on the bill so items can be assigned right here. */
 export function BillPeople({
   room,
@@ -73,6 +83,7 @@ export function BillPeople({
   items,
   onItemsChange,
   readOnly = false,
+  local,
 }: {
   room: RoomDto
   selfMemberId: string
@@ -81,6 +92,7 @@ export function BillPeople({
   items: LineItem[]
   onItemsChange: (items: LineItem[]) => void
   readOnly?: boolean
+  local?: LocalBillPeople
 }) {
   const queryClient = useQueryClient()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -92,9 +104,16 @@ export function BillPeople({
   const payMember = members.find((member) => member.id === payMemberId) ?? null
   const editing = members.find((member) => member.id === editingId) ?? null
 
+  const emailInvites = useEmailInvites()
   const addMutation = useMutation({
-    mutationFn: (names: string[]) =>
-      addRoomMembers({ data: { code: room.code, names } }),
+    mutationFn: (input: { names: string[]; invites: PersonInvite[] }) =>
+      addRoomMembers({
+        data: {
+          code: room.code,
+          names: input.names,
+          invites: emailInvites ? input.invites : [],
+        },
+      }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
         queryKey: roomKeys.room(room.code),
@@ -193,14 +212,49 @@ export function BillPeople({
   }
 
   function submit() {
-    const taken = new Set(members.map((member) => member.name.toLowerCase()))
-    const names = mergeNames([], draft).filter(
-      (name) => !taken.has(name.toLowerCase())
+    const parsed = parsePeopleDraft(
+      draft,
+      members.map((member) => member.name)
     )
     setDraft("")
     inputRef.current?.focus()
-    if (names.length === 0) return
-    addMutation.mutate(names)
+    if (parsed.names.length === 0) return
+    addPeople(parsed)
+  }
+
+  function addPeople(input: { names: string[]; invites: PersonInvite[] }) {
+    if (local) {
+      local.add({
+        names: input.names,
+        invites: emailInvites ? input.invites : [],
+      })
+      return
+    }
+    addMutation.mutate(input)
+  }
+
+  function renamePerson(name: string) {
+    if (local) {
+      if (editingId) local.rename(editingId, name)
+      setEditingId(null)
+      return
+    }
+    renameMutation.mutate(name)
+  }
+
+  function removePerson(snapshot: {
+    memberId: string
+    name: string
+    items: LineItem[]
+  }) {
+    if (local) {
+      onItemsChange(unassignItemsForMember(snapshot.items, snapshot.memberId))
+      local.remove(snapshot.memberId)
+      setEditingId(null)
+      toast.success(`${snapshot.name} removed`)
+      return
+    }
+    removeMutation.mutate(snapshot)
   }
 
   const saving = renameMutation.isPending || removeMutation.isPending
@@ -271,7 +325,9 @@ export function BillPeople({
             id="bill-add-person"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            placeholder="Add a guest's name"
+            placeholder={
+              emailInvites ? "Add a guest's name or email" : "Add a guest's name"
+            }
             autoComplete="off"
             enterKeyHint="done"
             className="flex-1"
@@ -286,6 +342,27 @@ export function BillPeople({
           </Button>
         </form>
       )}
+      {readOnly ? null : (
+        <ContactSuggestions
+          className="mt-2.5"
+          query={draft}
+          exclude={members.map((member) => member.name)}
+          onPick={(contact) => {
+            setDraft("")
+            addPeople({
+              names: [contact.name],
+              invites: contact.email
+                ? [{ name: contact.name, email: contact.email }]
+                : [],
+            })
+          }}
+        />
+      )}
+      {local ? (
+        <p className="mt-2 text-[13px] text-muted-foreground">
+          Save the ticket to get a link to share.
+        </p>
+      ) : null}
       {members.length > 1 ? (
         readOnly ? (
           <p className="mt-4 text-[15px] text-muted-foreground">
@@ -343,15 +420,19 @@ export function BillPeople({
           onOpenChange={(open) => {
             if (!open && !saving) setEditingId(null)
           }}
-          onRename={(name) => renameMutation.mutate(name)}
-          onPayDetails={() => {
-            if (!editing) return
-            setEditingId(null)
-            setPayMemberId(editing.id)
-          }}
+          onRename={renamePerson}
+          onPayDetails={
+            local
+              ? undefined
+              : () => {
+                  if (!editing) return
+                  setEditingId(null)
+                  setPayMemberId(editing.id)
+                }
+          }
           onRemove={() => {
             if (!editing) return
-            removeMutation.mutate({
+            removePerson({
               memberId: editing.id,
               name: editing.name,
               items,
@@ -359,7 +440,8 @@ export function BillPeople({
           }}
         />
       )}
-      <PayProfileSheet
+      {local ? null : (
+        <PayProfileSheet
         room={room}
         member={payMember}
         viewerMemberId={selfMemberId}
@@ -368,6 +450,7 @@ export function BillPeople({
           if (!open) setPayMemberId(null)
         }}
       />
+      )}
     </section>
   )
 }

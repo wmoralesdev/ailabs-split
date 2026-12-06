@@ -46,6 +46,7 @@ export function DinnerNameField({
   id = "dinner-name",
   readOnly = false,
   variant = "field",
+  local = false,
 }: {
   code: string
   value: string
@@ -55,6 +56,8 @@ export function DinnerNameField({
   readOnly?: boolean
   /** "title": the page heading itself, edited in place. */
   variant?: "field" | "title"
+  /** A bill not saved yet: the name goes in with the first save. */
+  local?: boolean
 }) {
   const rename = useRenameDinner(code)
 
@@ -64,7 +67,7 @@ export function DinnerNameField({
       onChange(savedName)
       return
     }
-    if (trimmed === savedName) return
+    if (local || trimmed === savedName) return
     rename.mutate(trimmed)
   }
 
