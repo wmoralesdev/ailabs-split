@@ -819,6 +819,28 @@ button.person-chip-everyone:not([aria-pressed="true"]):focus-visible,
   }
 }
 
+/* Onboarding splash: each story fades in when it opens. */
+.splash-story {
+  animation: splash-story 260ms var(--ease-out) both;
+}
+
+@keyframes splash-story {
+  from {
+    opacity: 0;
+    transform: translateX(0.75rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-story {
+    animation: none;
+  }
+}
+
 /* Onboarding splash: story-style progress bar. */
 .splash-progress {
   transform-origin: left center;

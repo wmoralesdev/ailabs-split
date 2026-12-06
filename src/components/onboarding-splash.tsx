@@ -5,6 +5,7 @@ import type { IconSvgElement } from "@hugeicons/react"
 import {
   Airplane01Icon,
   Home01Icon,
+  Mail01Icon,
   Restaurant01Icon,
 } from "@hugeicons/core-free-icons"
 
@@ -17,11 +18,15 @@ import { parseRoomKind, roomKindNoun } from "@/lib/room-kind"
 import type { RoomKind } from "@/lib/room-kind"
 import { cn } from "@/lib/utils"
 
-/** Time each slide stays up before the next one slides in. */
+/** Time each story stays up before the next one. */
 const SLIDE_MS = 5000
+/** A press shorter than this is a tap; longer is a hold that pauses. */
+const TAP_MS = 300
 
 type Slide = {
-  kind: RoomKind
+  id: string
+  /** The room kind the CTA opens on; the email story has none. */
+  kind: RoomKind | null
   label: string
   icon: IconSvgElement
   title: string
@@ -31,6 +36,7 @@ type Slide = {
 
 const SLIDES: Slide[] = [
   {
+    id: "bill",
     kind: "DINNER",
     label: "Bill",
     icon: Restaurant01Icon,
@@ -39,6 +45,7 @@ const SLIDES: Slide[] = [
     preview: <BillPreview />,
   },
   {
+    id: "trip",
     kind: "TRIP",
     label: "Trip",
     icon: Airplane01Icon,
@@ -47,12 +54,22 @@ const SLIDES: Slide[] = [
     preview: <TripPreview />,
   },
   {
+    id: "house",
     kind: "HOUSEHOLD",
     label: "House",
     icon: Home01Icon,
     title: "Rent, groceries and the rest.",
     body: "A running balance with the people you live with, month after month.",
     preview: <HousePreview />,
+  },
+  {
+    id: "invite",
+    kind: null,
+    label: "Invites",
+    icon: Mail01Icon,
+    title: "Invites land in their inbox.",
+    body: "Add an email and they get a summary of what they owe. Next time, they're one tap away.",
+    preview: <InvitePreview />,
   },
 ]
 
@@ -69,7 +86,11 @@ type OnboardingSplashProps = {
   redirect?: string
 }
 
-/** Everything needs an account, so the splash only leads into auth. */
+/**
+ * Everything needs an account, so the splash only leads into auth. The
+ * stories work like Instagram's: tap the right side for the next one, the
+ * left side for the one before, hold to pause, swipe, or use the arrow keys.
+ */
 export function OnboardingSplash({ invite, redirect }: OnboardingSplashProps) {
   const inviteKind = invite ? parseRoomKind(invite.kind ?? "TRIP") : null
   const initial = Math.max(
@@ -77,37 +98,29 @@ export function OnboardingSplash({ invite, redirect }: OnboardingSplashProps) {
     SLIDES.findIndex((slide) => slide.kind === inviteKind)
   )
 
-  const viewportRef = useRef<HTMLDivElement>(null)
+  const storyRef = useRef<HTMLDivElement>(null)
   const [index, setIndex] = useState(initial)
-  /** Finger or mouse offset while dragging, in px; 0 when settled. */
-  const [drag, setDrag] = useState(0)
-  const dragRef = useRef<{
+  /** Held down (finger or mouse) or the tab is in the background. */
+  const [held, setHeld] = useState(false)
+  const [hidden, setHidden] = useState(false)
+  const pressRef = useRef<{
     id: number
     x: number
     y: number
     at: number
-    /** null until the gesture reads as horizontal (true) or vertical (false). */
-    horizontal: boolean | null
   } | null>(null)
-  /** Plays until the visitor touches, swipes, scrolls or picks a slide. */
-  const [autoplay, setAutoplay] = useState(true)
-  const [hidden, setHidden] = useState(false)
   const reducedMotion = usePrefersReducedMotion()
-  const playing = autoplay && !reducedMotion
+  const paused = held || hidden
 
-  // The index is the only source of truth: the track follows it with a
-  // transform, so no browser scroll or snap can pull it back.
   const goTo = useCallback((next: number) => {
     setIndex(((next % SLIDES.length) + SLIDES.length) % SLIDES.length)
   }, [])
-  /** Manual moves stop at the ends; only autoplay wraps around. */
-  const step = useCallback((delta: number) => {
-    setIndex((current) =>
-      Math.min(SLIDES.length - 1, Math.max(0, current + delta))
-    )
+  const next = useCallback(() => {
+    setIndex((current) => (current + 1) % SLIDES.length)
   }, [])
-
-  const stopAutoplay = useCallback(() => setAutoplay(false), [])
+  const prev = useCallback(() => {
+    setIndex((current) => Math.max(0, current - 1))
+  }, [])
 
   useEffect(() => {
     const sync = () => setHidden(document.hidden)
@@ -115,81 +128,88 @@ export function OnboardingSplash({ invite, redirect }: OnboardingSplashProps) {
     return () => document.removeEventListener("visibilitychange", sync)
   }, [])
 
+  // Arrow keys work anywhere on the page, not only with focus in the carousel.
   useEffect(() => {
-    if (!playing || hidden) return
-    const timer = window.setTimeout(
-      () => setIndex((current) => (current + 1) % SLIDES.length),
-      SLIDE_MS
-    )
-    return () => window.clearTimeout(timer)
-  }, [playing, hidden, index])
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.metaKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (
+        target?.closest(
+          "input, textarea, select, [contenteditable], [role=dialog]"
+        )
+      ) {
+        return
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault()
+        next()
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault()
+        prev()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [next, prev])
 
-  // Trackpad and horizontal wheel: one slide per flick. Native listener so it
+  // Trackpad and horizontal wheel: one story per flick. Native listener so it
   // can stop the browser's swipe-to-go-back.
   useEffect(() => {
-    const viewport = viewportRef.current
-    if (!viewport) return
+    const story = storyRef.current
+    if (!story) return
     let accumulated = 0
     let lockedUntil = 0
     function onWheel(event: WheelEvent) {
       if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return
       event.preventDefault()
-      setAutoplay(false)
       const now = performance.now()
       if (now < lockedUntil) return
       accumulated += event.deltaX
       if (Math.abs(accumulated) < 40) return
-      step(accumulated > 0 ? 1 : -1)
+      if (accumulated > 0) next()
+      else prev()
       accumulated = 0
       lockedUntil = now + 650
     }
-    viewport.addEventListener("wheel", onWheel, { passive: false })
-    return () => viewport.removeEventListener("wheel", onWheel)
-  }, [step])
+    story.addEventListener("wheel", onWheel, { passive: false })
+    return () => story.removeEventListener("wheel", onWheel)
+  }, [next, prev])
 
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (event.pointerType === "mouse" && event.button !== 0) return
-    stopAutoplay()
-    dragRef.current = {
+    pressRef.current = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       at: performance.now(),
-      horizontal: null,
     }
+    setHeld(true)
   }
 
-  function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
-    const gesture = dragRef.current
-    if (!gesture || gesture.id !== event.pointerId) return
-    const dx = event.clientX - gesture.x
-    const dy = event.clientY - gesture.y
-    if (gesture.horizontal === null) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
-      gesture.horizontal = Math.abs(dx) > Math.abs(dy)
-      if (gesture.horizontal) {
-        event.currentTarget.setPointerCapture(event.pointerId)
-      }
+  function onPointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    const press = pressRef.current
+    pressRef.current = null
+    setHeld(false)
+    if (!press || press.id !== event.pointerId) return
+    const dx = event.clientX - press.x
+    const dy = event.clientY - press.y
+    // A horizontal swipe moves one story.
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0) next()
+      else prev()
+      return
     }
-    if (!gesture.horizontal) return
-    const atEdge =
-      (index === 0 && dx > 0) || (index === SLIDES.length - 1 && dx < 0)
-    setDrag(atEdge ? dx * 0.3 : dx)
+    // A hold only pauses; a short tap with little movement navigates.
+    if (performance.now() - press.at > TAP_MS) return
+    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (event.clientX - rect.left < rect.width / 3) prev()
+    else next()
   }
 
-  function endDrag(event: React.PointerEvent<HTMLDivElement>) {
-    const gesture = dragRef.current
-    if (!gesture || gesture.id !== event.pointerId) return
-    dragRef.current = null
-    if (gesture.horizontal) {
-      const dx = event.clientX - gesture.x
-      const width = event.currentTarget.clientWidth || 1
-      const speed = Math.abs(dx) / Math.max(1, performance.now() - gesture.at)
-      if (Math.abs(dx) > width * 0.18 || (Math.abs(dx) > 24 && speed > 0.45)) {
-        step(dx < 0 ? 1 : -1)
-      }
-    }
-    setDrag(0)
+  function onPointerCancel() {
+    pressRef.current = null
+    setHeld(false)
   }
 
   const slide = SLIDES[index]
@@ -201,8 +221,7 @@ export function OnboardingSplash({ invite, redirect }: OnboardingSplashProps) {
 
   /** One combined sign-in-or-up modal; the landing opens on this kind. */
   function startAuth() {
-    stopAutoplay()
-    rememberKind(slide.kind)
+    if (slide.kind) rememberKind(slide.kind)
     openAuthModal({ redirect: authRedirect })
   }
 
@@ -230,105 +249,83 @@ export function OnboardingSplash({ invite, redirect }: OnboardingSplashProps) {
       <section
         aria-roledescription="carousel"
         aria-label="What Split does"
-        className="animate-rise mt-2 flex min-h-0 flex-1 flex-col"
-        onKeyDown={(event) => {
-          if (event.key === "ArrowRight") {
-            stopAutoplay()
-            step(1)
-          }
-          if (event.key === "ArrowLeft") {
-            stopAutoplay()
-            step(-1)
-          }
-        }}
+        className="mt-2 flex min-h-0 flex-1 flex-col"
       >
-        <div className="flex gap-1.5" role="tablist" aria-label="Kinds">
-          {SLIDES.map((item, i) => (
-            <button
-              key={item.kind}
-              type="button"
-              role="tab"
-              aria-selected={i === index}
-              aria-label={`Show ${item.label}`}
-              onClick={() => {
-                stopAutoplay()
-                goTo(i)
-              }}
-              className="flex h-11 flex-1 items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <span className="relative h-1 w-full overflow-hidden rounded-full bg-foreground/12">
-                <span
-                  key={i === index && playing ? `play-${index}` : "still"}
-                  className={cn(
-                    "absolute inset-y-0 left-0 w-full rounded-full bg-foreground transition-opacity duration-200",
-                    i > index && "opacity-0",
-                    i === index && playing && "splash-progress"
-                  )}
-                  style={
-                    i === index && playing
-                      ? {
-                          animationDuration: `${SLIDE_MS}ms`,
-                          animationPlayState: hidden ? "paused" : "running",
-                        }
-                      : undefined
-                  }
-                />
-              </span>
-            </button>
-          ))}
+        <div className="flex gap-1.5" role="tablist" aria-label="Stories">
+          {SLIDES.map((item, i) => {
+            const active = i === index
+            const animate = active && !reducedMotion
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                aria-label={`Show ${item.label}`}
+                onClick={() => goTo(i)}
+                className="flex h-11 flex-1 items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span className="relative h-1 w-full overflow-hidden rounded-full bg-foreground/12">
+                  <span
+                    // A new key restarts the bar every time this story opens.
+                    key={animate ? `play-${index}` : "still"}
+                    className={cn(
+                      "absolute inset-y-0 left-0 w-full rounded-full bg-foreground",
+                      i > index && "opacity-0",
+                      animate && "splash-progress"
+                    )}
+                    style={
+                      animate
+                        ? {
+                            animationDuration: `${SLIDE_MS}ms`,
+                            animationPlayState: paused ? "paused" : "running",
+                          }
+                        : undefined
+                    }
+                    onAnimationEnd={animate ? next : undefined}
+                  />
+                </span>
+              </button>
+            )
+          })}
         </div>
 
         <div
-          ref={viewportRef}
+          ref={storyRef}
           onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          className="-mx-(--space-gutter) min-h-0 flex-1 touch-pan-y overflow-hidden overscroll-x-contain select-none"
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerCancel}
+          onPointerLeave={(event) => {
+            if (event.pointerType === "mouse") onPointerCancel()
+          }}
+          onContextMenu={(event) => event.preventDefault()}
+          className="-mx-(--space-gutter) flex min-h-0 flex-1 cursor-pointer touch-pan-y flex-col overflow-hidden overscroll-x-contain px-(--space-gutter) select-none [-webkit-touch-callout:none]"
         >
-          <div
-            className="flex h-full"
-            style={{
-              transform: `translate3d(calc(${index * -100}% + ${drag}px), 0, 0)`,
-              transition:
-                drag !== 0 || reducedMotion
-                  ? "none"
-                  : "transform 520ms var(--ease-out)",
-            }}
+          <article
+            key={slide.id}
+            role="tabpanel"
+            aria-roledescription="slide"
+            aria-live="polite"
+            aria-label={`${index + 1} of ${SLIDES.length}: ${slide.label}`}
+            className="splash-story flex min-h-0 flex-1 flex-col"
           >
-            {SLIDES.map((item, i) => (
-              <article
-                key={item.kind}
-                role="tabpanel"
-                aria-roledescription="slide"
-                aria-label={`${i + 1} of ${SLIDES.length}: ${item.label}`}
-                aria-hidden={i !== index}
-                inert={i !== index}
-                className="flex w-full shrink-0 flex-col px-(--space-gutter)"
-              >
-                {/* Sized container: the preview card scales to the room it gets. */}
-                <div className="[container-type:size] flex min-h-0 flex-1 items-center justify-center overflow-hidden py-3">
-                  {item.preview}
-                </div>
-                <div className="pb-2">
-                  <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">
-                    <HugeiconsIcon
-                      icon={item.icon}
-                      size={16}
-                      strokeWidth={1.8}
-                    />
-                    {item.label}
-                  </span>
-                  <h2 className="mt-1.5 font-display text-[26px] leading-[1.1] font-bold tracking-tight text-balance text-foreground">
-                    {item.title}
-                  </h2>
-                  <p className="mt-2 text-[15px] leading-snug text-pretty text-muted-foreground">
-                    {item.body}
-                  </p>
-                </div>
-              </article>
-            ))}
-          </div>
+            {/* Sized container: the preview card scales to the room it gets. */}
+            <div className="[container-type:size] flex min-h-0 flex-1 items-center justify-center overflow-hidden py-3">
+              {slide.preview}
+            </div>
+            <div className="pb-2">
+              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">
+                <HugeiconsIcon icon={slide.icon} size={16} strokeWidth={1.8} />
+                {slide.label}
+              </span>
+              <h2 className="mt-1.5 font-display text-[26px] leading-[1.1] font-bold tracking-tight text-balance text-foreground">
+                {slide.title}
+              </h2>
+              <p className="mt-2 text-[15px] leading-snug text-pretty text-muted-foreground">
+                {slide.body}
+              </p>
+            </div>
+          </article>
         </div>
       </section>
 
@@ -550,6 +547,45 @@ function HousePreview() {
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-foreground/10">
           <div className="h-full w-2/3 rounded-full bg-primary" />
         </div>
+      </div>
+    </PreviewCard>
+  )
+}
+
+function InvitePreview() {
+  return (
+    <PreviewCard>
+      <div className="flex items-center gap-2.5">
+        <span className="inline-flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground">
+          <HugeiconsIcon icon={Mail01Icon} size={16} strokeWidth={2} />
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-[13px] font-semibold text-foreground">
+            Split
+          </p>
+          <p className="truncate text-[12px] text-muted-foreground">
+            to sofi@email.com
+          </p>
+        </div>
+        <span className="ml-auto text-[12px] text-muted-foreground">now</span>
+      </div>
+      <p className="mt-3 font-display text-[15px] font-bold">
+        Ana added you to Beach weekend
+      </p>
+      <div className="mt-1 divide-y divide-border/60">
+        <Row left="Cabin, 2 nights" right="$420.00" />
+        <Row left="Gas" right="$60.00" />
+      </div>
+      <div className="mt-2 flex items-center justify-between rounded-2xl bg-muted px-3 py-2.5">
+        <span className="text-[13px] text-muted-foreground">
+          Your part so far
+        </span>
+        <span className="font-display text-[17px] font-bold tabular-nums">
+          $160.00
+        </span>
+      </div>
+      <div className="mt-3 flex h-9 items-center justify-center rounded-full bg-primary text-[13px] font-semibold text-primary-foreground">
+        Open the trip
       </div>
     </PreviewCard>
   )
