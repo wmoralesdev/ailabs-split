@@ -5,9 +5,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { HouseGate } from "@/components/house/house-gate"
 import { RoomShell } from "@/components/room-shell"
-import { InviteButton } from "@/components/invite-sheet"
-import { RoomFab } from "@/components/room-fab"
-import { SyncStatus } from "@/components/sync-status"
 import {
   forgetMember,
   recallMember,
@@ -177,23 +174,12 @@ export function HouseRoomLayout({
       value={{ memberId: viewerId, switchIdentity }}
     >
       <RoomShell
-        headerRight={
-          <>
-            <SyncStatus />
-            <InviteButton
-              code={room.code}
-              name={room.name}
-              kind={room.kind}
-              members={room.members}
-              viewerMemberId={viewerId}
-            />
-          </>
-        }
-        fab={
-          canAddCharge(room.house?.viewer.role ?? "VISITOR") ? (
-            <RoomFab code={code} label="Add charge" />
-          ) : null
-        }
+        room={{
+          code: room.code,
+          name: room.name,
+          kind: "HOUSEHOLD",
+          canAdd: canAddCharge(room.house?.viewer.role ?? "VISITOR"),
+        }}
       >
         <Outlet />
       </RoomShell>

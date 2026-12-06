@@ -1,12 +1,10 @@
-import {
-  Link,
-  Navigate,
-  createFileRoute,
-  getRouteApi,
-} from "@tanstack/react-router"
+import { Link, createFileRoute, getRouteApi } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 
 import { HousePeople } from "@/components/house/house-people"
+import { InvitePanel } from "@/components/invite-panel"
+import { RoomExitControl } from "@/components/room-exit-control"
+import { RoomPeople } from "@/components/room-people"
 import { Skeleton } from "@/components/ui/skeleton"
 import { parseRoomKind } from "@/lib/room-kind"
 import { useRoomIdentity } from "@/lib/room-identity"
@@ -19,15 +17,15 @@ export const Route = createFileRoute("/r/$code/people")({
     const room = await context.queryClient.ensureQueryData(
       roomQueryOptions(params.code)
     )
-    if (!room) throw new Error("House not found")
+    if (!room) throw new Error("Room not found")
     return { room }
   },
-  component: HousePeoplePage,
+  component: PeoplePage,
   errorComponent: ({ error }) => (
     <main className="page-gutter mx-auto flex min-h-dvh max-w-content flex-col justify-center">
-      <h1 className="font-display text-3xl font-semibold">House not found</h1>
+      <h1 className="font-display text-3xl font-semibold">Room not found</h1>
       <p className="mt-2 text-muted-foreground">
-        {error instanceof Error ? error.message : "Could not load this house"}
+        {error instanceof Error ? error.message : "Could not load this room"}
       </p>
       <Link
         to="/"
@@ -40,9 +38,9 @@ export const Route = createFileRoute("/r/$code/people")({
   ),
 })
 
-function HousePeoplePage() {
+function PeoplePage() {
   const { code } = roomRoute.useParams()
-  const { memberId } = useRoomIdentity()
+  const { memberId, switchIdentity } = useRoomIdentity()
   const { data: room, isPending } = useQuery(roomQueryOptions(code, memberId))
 
   if (!room) {
@@ -58,15 +56,41 @@ function HousePeoplePage() {
   const kind = parseRoomKind(room.kind)
   switch (kind) {
     case "HOUSEHOLD":
-      break
+      return (
+        <HousePeople
+          room={room}
+          invite={
+            <InvitePanel
+              code={room.code}
+              name={room.name}
+              kind={room.kind}
+              members={room.members}
+              viewerMemberId={room.house?.viewer.memberId ?? memberId}
+            />
+          }
+          footer={
+            <RoomExitControl
+              code={room.code}
+              name={room.name}
+              kind={room.kind}
+              owned={room.owned}
+              placement="page"
+            />
+          }
+        />
+      )
     case "DINNER":
     case "TRIP":
-      return <Navigate to="/r/$code" params={{ code }} />
+      return (
+        <RoomPeople
+          room={room}
+          memberId={memberId}
+          switchIdentity={switchIdentity}
+        />
+      )
     default: {
       const _never: never = kind
       throw new Error(`Unknown room kind: ${String(_never)}`)
     }
   }
-
-  return <HousePeople room={room} />
 }

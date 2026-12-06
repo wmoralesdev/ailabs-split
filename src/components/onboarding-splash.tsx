@@ -217,7 +217,11 @@ export function OnboardingSplash({ invite, redirect }: OnboardingSplashProps) {
   const authRedirect = invite
     ? `/r/${invite.code}`
     : (redirect ??
-      (slide.kind === "HOUSEHOLD" ? "/?stay=true&kind=house" : "/?stay=true"))
+      (slide.kind === "HOUSEHOLD"
+        ? "/new?kind=house"
+        : slide.kind
+          ? "/new"
+          : "/?stay=true"))
 
   /** One combined sign-in-or-up modal; the landing opens on this kind. */
   function startAuth() {

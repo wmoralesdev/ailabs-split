@@ -7,7 +7,6 @@ import { HouseBalanceHero } from "@/components/balance-hero"
 import { DueThisMonth } from "@/components/house/due-this-month"
 import { HouseChargeSheet } from "@/components/house/house-charge-sheet"
 import { PullToRefresh } from "@/components/pull-to-refresh"
-import { RoomExitControl } from "@/components/room-exit-control"
 import { houseCategoryHint } from "@/lib/house-categories"
 import { formatDay, formatMonth } from "@/lib/house-month"
 import { canAddCharge } from "@/lib/house-permissions"
@@ -75,6 +74,29 @@ export function HouseHome({
         <HouseBalanceHero room={room} />
 
         <DueThisMonth room={room} />
+
+        <ul className="group-list mt-3">
+          <li>
+            <Link
+              to="/r/$code/recurring"
+              params={{ code: room.code }}
+              className="group-row-hit w-full"
+            >
+              <span className="min-w-0 flex-1 font-medium">Recurring</span>
+              {recurringCount > 0 ? (
+                <span className="text-muted-foreground tabular-nums">
+                  {recurringCount}
+                </span>
+              ) : null}
+              <HugeiconsIcon
+                className="-ml-1.5 text-muted-foreground"
+                icon={ArrowRight01Icon}
+                size={16}
+                strokeWidth={2}
+              />
+            </Link>
+          </li>
+        </ul>
 
         {months.length === 0 ? (
           <div
@@ -168,59 +190,6 @@ export function HouseHome({
             )
           })
         )}
-
-        <section className="mt-8">
-          <ul className="group-list">
-            <li>
-              <Link
-                to="/r/$code/people"
-                params={{ code: room.code }}
-                className="group-row-hit w-full"
-              >
-                <span className="min-w-0 flex-1 font-medium">People</span>
-                <span className="text-muted-foreground tabular-nums">
-                  {room.house?.members.length ?? 0}
-                </span>
-                <HugeiconsIcon
-                  className="-ml-1.5 text-muted-foreground"
-                  icon={ArrowRight01Icon}
-                  size={16}
-                  strokeWidth={2}
-                />
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/r/$code/recurring"
-                params={{ code: room.code }}
-                className="group-row-hit w-full"
-              >
-                <span className="min-w-0 flex-1 font-medium">Recurring</span>
-                {recurringCount > 0 ? (
-                  <span className="text-muted-foreground tabular-nums">
-                    {recurringCount}
-                  </span>
-                ) : null}
-                <HugeiconsIcon
-                  className="-ml-1.5 text-muted-foreground"
-                  icon={ArrowRight01Icon}
-                  size={16}
-                  strokeWidth={2}
-                />
-              </Link>
-            </li>
-          </ul>
-        </section>
-
-        <div className="mt-8">
-          <RoomExitControl
-            code={room.code}
-            name={room.name}
-            kind={room.kind}
-            owned={room.owned}
-            placement="page"
-          />
-        </div>
       </main>
       <HouseChargeSheet
         room={room}

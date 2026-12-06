@@ -62,11 +62,11 @@ export function HouseSettle({ room }: { room: RoomDto }) {
 
   return (
     <main className="page-gutter mx-auto max-w-content pt-2 pb-8">
-      <h1 className="font-display text-[28px] leading-tight font-bold tracking-tight">
-        All payments
+      <h1 className="truncate font-display text-[34px] leading-tight font-bold tracking-tight">
+        {room.name}
       </h1>
       <p className="mt-0.5 text-[15px] text-muted-foreground">
-        Amounts in {room.currency}
+        Settle up · amounts in {room.currency}
       </p>
 
       {transfers.length === 0 ? (

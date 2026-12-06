@@ -1,0 +1,159 @@
+import { useState } from "react"
+import { useClerk } from "@clerk/tanstack-react-start"
+import { Link, createFileRoute, redirect } from "@tanstack/react-router"
+import { HugeiconsIcon } from "@hugeicons/react"
+import type { IconSvgElement } from "@hugeicons/react"
+import {
+  ArrowRight01Icon,
+  ComputerIcon,
+  Mail01Icon,
+  Moon02Icon,
+  Sun01Icon,
+} from "@hugeicons/core-free-icons"
+
+import { Avatar, useAccountProfile } from "@/components/account-avatar"
+import { AppPage, AppShell } from "@/components/app-shell"
+import { useTheme } from "@/components/theme-provider"
+import type { Theme } from "@/components/theme-provider"
+import { clerkUiEnabled } from "@/lib/clerk-ui"
+import { cn } from "@/lib/utils"
+import { fetchSignedInDisplayName } from "@/server/auth"
+
+export const Route = createFileRoute("/account")({
+  beforeLoad: ({ context }) => {
+    if (!context.userId) throw redirect({ to: "/" })
+  },
+  loader: async () => ({ displayName: await fetchSignedInDisplayName() }),
+  component: AccountPage,
+})
+
+const THEMES: Array<{ value: Theme; label: string; icon: IconSvgElement }> = [
+  { value: "light", label: "Light", icon: Sun01Icon },
+  { value: "dark", label: "Dark", icon: Moon02Icon },
+  { value: "system", label: "Auto", icon: ComputerIcon },
+]
+
+function AccountPage() {
+  const { displayName } = Route.useLoaderData()
+  const profile = useAccountProfile(displayName)
+  const { theme, setTheme } = useTheme()
+
+  return (
+    <AppShell>
+      <AppPage>
+        <h1 className="font-display text-[34px] leading-tight font-bold tracking-tight">
+          You
+        </h1>
+
+        <section className="mt-5 flex items-center gap-4 rounded-3xl bg-card p-4">
+          <Avatar
+            name={profile.name}
+            imageUrl={profile.imageUrl}
+            className="size-14 text-lg"
+          />
+          <div className="min-w-0">
+            <p className="truncate font-display text-[20px] leading-tight font-bold tracking-tight">
+              {profile.name || "Signed in"}
+            </p>
+            {profile.email ? (
+              <p className="mt-0.5 truncate text-[15px] text-muted-foreground">
+                {profile.email}
+              </p>
+            ) : null}
+          </div>
+        </section>
+
+        <section className="mt-8" aria-labelledby="settings-heading">
+          <h2 id="settings-heading" className="group-label">
+            Settings
+          </h2>
+          <ul className="group-list mt-1">
+            <li>
+              <Link to="/settings" className="group-row-hit w-full">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
+                  <HugeiconsIcon
+                    icon={Mail01Icon}
+                    size={18}
+                    strokeWidth={1.8}
+                  />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">Emails</span>
+                  <span className="block text-[13px] text-muted-foreground">
+                    Pick what Split sends you
+                  </span>
+                </span>
+                <HugeiconsIcon
+                  icon={ArrowRight01Icon}
+                  size={16}
+                  strokeWidth={2}
+                  className="shrink-0 text-muted-foreground"
+                />
+              </Link>
+            </li>
+          </ul>
+        </section>
+
+        <section className="mt-8" aria-labelledby="theme-heading">
+          <h2 id="theme-heading" className="group-label">
+            Appearance
+          </h2>
+          <div
+            role="radiogroup"
+            aria-labelledby="theme-heading"
+            className="mt-1 grid grid-cols-3 gap-1 rounded-2xl bg-card p-1"
+          >
+            {THEMES.map((option) => {
+              const on = theme === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setTheme(option.value)}
+                  className={cn(
+                    "flex h-12 items-center justify-center gap-2 rounded-xl text-[15px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    on
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  )}
+                >
+                  <HugeiconsIcon icon={option.icon} size={18} strokeWidth={2} />
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+        {clerkUiEnabled() ? <SignOutButton /> : null}
+
+        <footer className="mt-12 mb-6 flex flex-col items-center gap-1 text-center">
+          <p className="text-[13px] text-muted-foreground">
+            Split, made by Ai Labs
+          </p>
+        </footer>
+      </AppPage>
+    </AppShell>
+  )
+}
+
+function SignOutButton() {
+  const clerk = useClerk()
+  const [pending, setPending] = useState(false)
+
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() => {
+        setPending(true)
+        void clerk.signOut({ redirectUrl: "/" })
+      }}
+      className="split-cta-tinted mt-8 w-full text-destructive"
+    >
+      {pending ? "Signing out…" : "Sign out"}
+    </button>
+  )
+}

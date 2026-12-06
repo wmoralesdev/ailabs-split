@@ -115,15 +115,15 @@ function RoomSettle({ room, memberId }: { room: RoomDto; memberId: string }) {
 
   return (
     <main className="page-gutter mx-auto max-w-content pt-2">
-      <h1 className="font-display text-[28px] leading-tight font-bold tracking-tight">
-        All payments
+      <h1 className="truncate font-display text-[34px] leading-tight font-bold tracking-tight">
+        {room.name}
       </h1>
       <p className="mt-0.5 text-[15px] text-muted-foreground">
         {transfers.length === 0
           ? paidCount > 0
             ? `All ${paidCount} ${paidCount === 1 ? "payment" : "payments"} done`
-            : `Amounts in ${room.currency}`
-          : `${formatMoney(settle.totalCents, room.currency)} left · ${paidCount} of ${stepCount} paid`}
+            : `Settle up · amounts in ${room.currency}`
+          : `Settle up · ${formatMoney(settle.totalCents, room.currency)} left · ${paidCount} of ${stepCount} paid`}
       </p>
 
       {parseRoomKind(room.kind) === "TRIP" && hasForeignExpenses ? (

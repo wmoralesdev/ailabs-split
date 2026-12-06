@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import type { ReactNode } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Add01Icon } from "@hugeicons/core-free-icons"
@@ -56,7 +57,17 @@ function memberSubtitle(member: HouseMemberDto, today: string): string {
   return bits.join(" · ")
 }
 
-export function HousePeople({ room }: { room: RoomDto }) {
+export function HousePeople({
+  room,
+  invite,
+  footer,
+}: {
+  room: RoomDto
+  /** The house's invite panel, shown under the title. */
+  invite?: ReactNode
+  /** Hide or delete the house, at the very end. */
+  footer?: ReactNode
+}) {
   const queryClient = useQueryClient()
   const today = localIsoDate()
   const house = room.house
@@ -308,14 +319,19 @@ export function HousePeople({ room }: { room: RoomDto }) {
 
   return (
     <main className="page-gutter mx-auto w-full max-w-content pt-2 pb-8">
-      <h1 className="font-display text-[28px] leading-tight font-bold tracking-tight">
-        People
+      <h1 className="truncate font-display text-[34px] leading-tight font-bold tracking-tight">
+        {room.name}
       </h1>
+      <p className="mt-0.5 text-[15px] text-muted-foreground">
+        People · {housemates.length}{" "}
+        {housemates.length === 1 ? "housemate" : "housemates"}
+      </p>
+      {invite}
 
       <PersonList title="Housemates" rows={housemates} />
       {housemates.some((member) => !member.claimed) ? (
         <p className="group-footer">
-          Share the house from the header so they can claim their names.
+          Share the invite above so they can claim their names.
         </p>
       ) : null}
       <PersonList title="Moved out" rows={movedOut} />
@@ -435,6 +451,8 @@ export function HousePeople({ room }: { room: RoomDto }) {
           )}
         </section>
       ) : null}
+
+      {footer ? <div className="mt-8">{footer}</div> : null}
 
       <HousePersonSheet
         member={editing}

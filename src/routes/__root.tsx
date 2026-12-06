@@ -1,5 +1,4 @@
 import { ClerkProvider } from "@clerk/tanstack-react-start"
-import { shadcn } from "@clerk/ui/themes"
 import {
   HeadContent,
   Link,
@@ -114,7 +113,9 @@ export const Route = createRootRouteWithContext<{
 function AppProviders({ children }: { children: React.ReactNode }) {
   if (!clerkUiEnabled()) return children
   return (
-    <ClerkProvider appearance={{ theme: shadcn }}>{children}</ClerkProvider>
+    <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-in">
+      {children}
+    </ClerkProvider>
   )
 }
 

@@ -36,11 +36,9 @@ import { toast } from "sonner"
 
 import { BankFxCalibrationSheet } from "@/components/bank-fx-calibration-sheet"
 import { RoomBalanceHero } from "@/components/balance-hero"
-import { RoomExitControl } from "@/components/room-exit-control"
 import { DinnerHome } from "@/components/dinner/dinner-home"
 import { HouseHome } from "@/components/house/house-home"
 import { CategoryChips } from "@/components/category-chips"
-import { MyPayLine, PayProfileSheet } from "@/components/pay-profile-sheet"
 import { PullToRefresh } from "@/components/pull-to-refresh"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
@@ -203,7 +201,6 @@ function RoomHomePage() {
     null
   )
   const [calibrationOpen, setCalibrationOpen] = useState(false)
-  const [payOpen, setPayOpen] = useState(false)
   const [calibrationExpenseId, setCalibrationExpenseId] = useState<
     string | null
   >(null)
@@ -302,8 +299,6 @@ function RoomHomePage() {
     }
     void persistExpenseOrder(next)
   }
-
-  const me = room?.members.find((member) => member.id === memberId)
 
   // Sum of this member's shares (their portion), not what they paid out.
   const spentCents = useMemo(() => {
@@ -555,44 +550,6 @@ function RoomHomePage() {
             </ul>
           )}
         </section>
-        <section className="group-list mt-8">
-          <div className={cn("group-row", "gap-2.5 py-1.5 pr-2")}>
-            <Avatar className="size-7 shrink-0">
-              <AvatarFallback className="bg-accent text-[11px] font-semibold text-accent-foreground">
-                {me ? initials(me.name) : "?"}
-              </AvatarFallback>
-            </Avatar>
-            <button
-              type="button"
-              className="min-w-0 flex-1 rounded-sm py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              disabled={!me}
-              onClick={() => setPayOpen(true)}
-            >
-              <span className="block truncate text-[15px]">
-                You · {me?.name ?? "Unknown"}
-              </span>
-              <MyPayLine pay={me?.pay ?? null} />
-            </button>
-            <button
-              type="button"
-              onClick={switchIdentity}
-              className="text-action min-h-11 shrink-0 px-2 text-[15px]"
-            >
-              Not you?
-            </button>
-          </div>
-        </section>
-
-        <div className="mt-8 mb-4">
-          <RoomExitControl
-            code={room.code}
-            name={room.name}
-            kind={room.kind}
-            owned={room.owned}
-            placement="page"
-          />
-        </div>
-
         <ExpenseDetailSheet
           room={room}
           expense={selectedExpense}
@@ -605,13 +562,6 @@ function RoomHomePage() {
             setCalibrationExpenseId(expenseId)
             setCalibrationOpen(true)
           }}
-        />
-        <PayProfileSheet
-          room={room}
-          member={payOpen ? (me ?? null) : null}
-          viewerMemberId={memberId}
-          open={payOpen && me != null}
-          onOpenChange={setPayOpen}
         />
         <BankFxCalibrationSheet
           room={room}

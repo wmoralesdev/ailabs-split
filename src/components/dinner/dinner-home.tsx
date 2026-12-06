@@ -11,7 +11,6 @@ import { RoomBalanceHero } from "@/components/balance-hero"
 import { RenameDinnerSheet } from "@/components/dinner/dinner-name"
 import { PullToRefresh } from "@/components/pull-to-refresh"
 import { MyPayLine, PayProfileSheet } from "@/components/pay-profile-sheet"
-import { RoomExitControl } from "@/components/room-exit-control"
 import { TicketPhotoPicker } from "@/components/ticket-photo-picker"
 import { Button } from "@/components/ui/button"
 import { dinnerBill, dinnerCanEdit } from "@/lib/dinner-bill"
@@ -182,8 +181,14 @@ export function DinnerHome({
           </ul>
           {room.members.length < 2 ? (
             <p className="mt-2 px-1 text-[13px] leading-snug text-muted-foreground">
-              Tap Invite so the table joins
-              {canEdit ? ", or add them on the bill." : "."}
+              <Link
+                to="/r/$code/people"
+                params={{ code: room.code }}
+                className="font-medium text-primary underline-offset-4 hover:underline"
+              >
+                Invite the table
+              </Link>
+              {canEdit ? " or add them on the bill." : " so they can join."}
             </p>
           ) : null}
         </section>
@@ -198,13 +203,6 @@ export function DinnerHome({
               Share summary
             </button>
           ) : null}
-          <RoomExitControl
-            code={room.code}
-            name={room.name}
-            kind={room.kind}
-            owned={room.owned}
-            placement="page"
-          />
         </div>
       </main>
     </PullToRefresh>
@@ -293,7 +291,13 @@ function initials(name: string): string {
     .join("")
 }
 
-function PersonAvatar({ name, self = false }: { name: string; self?: boolean }) {
+function PersonAvatar({
+  name,
+  self = false,
+}: {
+  name: string
+  self?: boolean
+}) {
   return (
     <span
       aria-hidden

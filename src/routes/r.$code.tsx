@@ -11,10 +11,7 @@ import { toast } from "sonner"
 import { CreateTripSuccessSheet } from "@/components/create-trip-success-sheet"
 import { OnboardingSplash } from "@/components/onboarding-splash"
 import { PageShell } from "@/components/page-shell"
-import { InviteButton } from "@/components/invite-sheet"
-import { RoomFab } from "@/components/room-fab"
 import { RoomShell } from "@/components/room-shell"
-import { SyncStatus } from "@/components/sync-status"
 import { Skeleton } from "@/components/ui/skeleton"
 import { HouseRoomLayout } from "@/components/house/house-room-layout"
 import { WhoAreYouGate } from "@/components/who-are-you-gate"
@@ -423,25 +420,11 @@ function RoomLayout() {
   return (
     <RoomIdentityContext.Provider value={{ memberId, switchIdentity }}>
       <RoomShell
-        headerRight={
-          <>
-            <SyncStatus />
-            <InviteButton
-              code={room.code}
-              name={room.name}
-              kind={room.kind}
-              meName={
-                room.members.find((member) => member.id === memberId)?.name
-              }
-              members={room.canEdit ? room.members : undefined}
-            />
-          </>
-        }
-        fab={
-          parseRoomKind(room.kind) === "TRIP" ? (
-            <RoomFab code={code} label="Add expense" />
-          ) : null
-        }
+        room={{
+          code: room.code,
+          name: room.name,
+          kind: parseRoomKind(room.kind),
+        }}
       >
         <Outlet />
       </RoomShell>
