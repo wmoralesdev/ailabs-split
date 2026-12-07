@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Link, createFileRoute, getRouteApi } from "@tanstack/react-router"
+import {
+  Link,
+  createFileRoute,
+  getRouteApi,
+  useNavigate,
+} from "@tanstack/react-router"
 import {
   useMutation,
   useMutationState,
@@ -67,6 +72,7 @@ import {
   formatAtmAmountInput,
 } from "@/lib/atm-amount"
 import { formatRelativeTime } from "@/lib/format-relative-time"
+import { itemizedCheckFor } from "@/lib/itemized-expense"
 import { parseRoomKind } from "@/lib/room-kind"
 import { roomKeys, roomQueryOptions } from "@/lib/room-query"
 import { useRoomIdentity } from "@/lib/room-identity"
@@ -739,6 +745,7 @@ function ExpenseDetailSheet({
   onCalibrateBank: (expenseId: string) => void
 }) {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState("")
   const [category, setCategory] = useState("")
@@ -881,6 +888,8 @@ function ExpenseDetailSheet({
     room.fxAdjustmentBps
   )
   const isForeign = expense.currency !== room.currency
+  const itemized = itemizedCheckFor(room, expense.id) != null
+  const splitLabel = itemized ? "Items" : splitModeLabel(expense.splitMode)
 
   function resetEditState() {
     if (!expense) return
@@ -1018,7 +1027,7 @@ function ExpenseDetailSheet({
             <SheetDescription>
               {expense.isPersonal
                 ? `${expense.paidByName} paid`
-                : `${expense.paidByName} paid · ${splitModeLabel(expense.splitMode)}`}
+                : `${expense.paidByName} paid · ${splitLabel}`}
               {" · "}
               {formatDateTime(expense.createdAt)}
             </SheetDescription>
@@ -1187,9 +1196,7 @@ function ExpenseDetailSheet({
                   {expense.isPersonal ? (
                     <Badge variant="secondary">Personal</Badge>
                   ) : (
-                    <Badge variant="secondary">
-                      {splitModeLabel(expense.splitMode)}
-                    </Badge>
+                    <Badge variant="secondary">{splitLabel}</Badge>
                   )}
                   {expense.category ? (
                     <Badge variant="outline">{expense.category}</Badge>
@@ -1239,7 +1246,19 @@ function ExpenseDetailSheet({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => setEditing(true)}
+                  onClick={() => {
+                    if (!itemized) {
+                      setEditing(true)
+                      return
+                    }
+                    // The items live on their own screen.
+                    onOpenChange(false)
+                    void navigate({
+                      to: "/r/$code/new",
+                      params: { code: room.code },
+                      search: { edit: expense.id },
+                    })
+                  }}
                 >
                   <HugeiconsIcon icon={Edit02Icon} size={14} strokeWidth={2} />
                   Edit

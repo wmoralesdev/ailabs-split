@@ -423,6 +423,8 @@ const houseChargeWriteBaseSchema = houseActorSchema.extend({
   splitMode: splitModeSchema.default("EQUAL"),
   splits: z.array(expenseSplitSchema).min(1, "Pick at least one person"),
   receipt: paymentProofSchema.optional(),
+  /** Split item by item: the server derives amount and shares from this ticket. */
+  itemized: checkPayloadSchema.optional(),
 })
 
 function validateHouseChargeWrite(
@@ -580,6 +582,8 @@ const expenseWriteBaseSchema = z.object({
   splitMode: splitModeSchema.default("EQUAL"),
   isPersonal: z.boolean().default(false),
   splits: z.array(expenseSplitSchema).min(1, "Pick at least one person"),
+  /** Split item by item: the server derives amount and shares from this ticket. */
+  itemized: checkPayloadSchema.optional(),
 })
 
 function validateExpenseWrite(
@@ -587,6 +591,13 @@ function validateExpenseWrite(
   ctx: z.RefinementCtx
 ) {
   if (value.isPersonal) {
+    if (value.itemized) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Personal expenses can't be split by item",
+        path: ["itemized"],
+      })
+    }
     if (
       value.splits.length !== 1 ||
       value.splits[0]?.memberId !== value.paidById

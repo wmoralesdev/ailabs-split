@@ -72,7 +72,12 @@ import {
   transferHouseSchema,
   updateHouseChargeSchema,
 } from "@/lib/schemas"
+import type { CheckPayloadInput, SplitMode } from "@/lib/schemas"
 import { getAuthUserId } from "@/server/auth-user.server"
+import {
+  itemizedExpenseShares,
+  syncItemizedCheck,
+} from "@/server/itemized-expense.server"
 import { afterPeopleAdded } from "@/server/invites.server"
 import {
   notifyHouseOwner,
@@ -634,6 +639,27 @@ function assertChargeStay(
   }
 }
 
+/** A charge split by item takes its total and shares from the ticket. */
+function itemizedChargeWrite(
+  data: {
+    amountCents: number
+    splitMode: SplitMode
+    splits: Array<{ memberId: string; weight?: number; amountCents?: number }>
+    itemized?: CheckPayloadInput
+  },
+  members: Array<{ id: string }>
+): {
+  amountCents: number
+  splitMode: SplitMode
+  splits: Array<{ memberId: string; weight?: number; amountCents?: number }>
+} {
+  if (!data.itemized) return data
+  return itemizedExpenseShares(
+    data.itemized,
+    new Set(members.map((member) => member.id))
+  )
+}
+
 export const addHouseCharge = createServerFn({ method: "POST" })
   .validator((data: unknown) => parseOrThrow(addHouseChargeSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
@@ -645,18 +671,19 @@ export const addHouseCharge = createServerFn({ method: "POST" })
     if (!actor || !canAddCharge(viewer.role)) {
       throw new Error(guestsCantAddChargesMessage())
     }
+    const write = itemizedChargeWrite(data, house.members)
     assertChargeStay(
       house.members,
       data.paidById,
-      data.splits,
+      write.splits,
       data.periodMonth
     )
     const { splitMode, shares } = buildExpenseShares({
       paidById: data.paidById,
-      amountCents: data.amountCents,
-      splitMode: data.splitMode,
+      amountCents: write.amountCents,
+      splitMode: write.splitMode,
       isPersonal: false,
-      splits: data.splits,
+      splits: write.splits,
     })
     const minSort = await prisma.expense.aggregate({
       where: { roomId: house.id },
@@ -664,29 +691,42 @@ export const addHouseCharge = createServerFn({ method: "POST" })
     })
     const sortIndex =
       minSort._min.sortIndex == null ? 0 : minSort._min.sortIndex - 1
-    const charge = await prisma.expense.create({
-      data: {
-        roomId: house.id,
-        title: data.title,
-        amountCents: data.amountCents,
-        category: data.category,
-        currency: house.currency,
-        splitMode,
-        isPersonal: false,
-        paidById: data.paidById,
-        sortIndex,
-        periodMonth: data.periodMonth,
-        paidOn: isoDateToUtc(data.paidOn),
-        createdByMemberId: actor.id,
-        ...(data.receipt ? receiptFieldsFromPayload(data.receipt) : {}),
-        shares: {
-          create: shares.map((share) => ({
-            memberId: share.memberId,
-            amountCents: share.amountCents,
-            weight: share.weight,
-          })),
+    const charge = await prisma.$transaction(async (tx) => {
+      const created = await tx.expense.create({
+        data: {
+          roomId: house.id,
+          title: data.title,
+          amountCents: write.amountCents,
+          category: data.category,
+          currency: house.currency,
+          splitMode,
+          isPersonal: false,
+          paidById: data.paidById,
+          sortIndex,
+          periodMonth: data.periodMonth,
+          paidOn: isoDateToUtc(data.paidOn),
+          createdByMemberId: actor.id,
+          ...(data.receipt ? receiptFieldsFromPayload(data.receipt) : {}),
+          shares: {
+            create: shares.map((share) => ({
+              memberId: share.memberId,
+              amountCents: share.amountCents,
+              weight: share.weight,
+            })),
+          },
         },
-      },
+      })
+      if (data.itemized) {
+        await syncItemizedCheck(tx, {
+          roomId: house.id,
+          expenseId: created.id,
+          title: data.title,
+          currency: house.currency,
+          paidById: data.paidById,
+          payload: data.itemized,
+        })
+      }
+      return created
     })
     await notifyNewExpense({
       expenseId: charge.id,
@@ -712,26 +752,35 @@ export const updateHouseCharge = createServerFn({ method: "POST" })
           ?.name ?? "the author"
       throw new Error(onlyAuthorOrOwnerCanEditMessage(author))
     }
+    const write = itemizedChargeWrite(data, house.members)
     assertChargeStay(
       house.members,
       data.paidById,
-      data.splits,
+      write.splits,
       data.periodMonth
     )
     const { splitMode, shares } = buildExpenseShares({
       paidById: data.paidById,
-      amountCents: data.amountCents,
-      splitMode: data.splitMode,
+      amountCents: write.amountCents,
+      splitMode: write.splitMode,
       isPersonal: false,
-      splits: data.splits,
+      splits: write.splits,
     })
     await prisma.$transaction(async (tx) => {
       await tx.expenseShare.deleteMany({ where: { expenseId: existing.id } })
+      await syncItemizedCheck(tx, {
+        roomId: house.id,
+        expenseId: existing.id,
+        title: data.title,
+        currency: house.currency,
+        paidById: data.paidById,
+        payload: data.itemized ?? null,
+      })
       await tx.expense.update({
         where: { id: existing.id },
         data: {
           title: data.title,
-          amountCents: data.amountCents,
+          amountCents: write.amountCents,
           category: data.category,
           currency: house.currency,
           splitMode,
@@ -770,7 +819,10 @@ export const deleteHouseCharge = createServerFn({ method: "POST" })
           ?.name ?? "the author"
       throw new Error(onlyAuthorOrOwnerCanEditMessage(author))
     }
-    await prisma.expense.delete({ where: { id: existing.id } })
+    await prisma.$transaction([
+      prisma.check.deleteMany({ where: { expenseId: existing.id } }),
+      prisma.expense.delete({ where: { id: existing.id } }),
+    ])
     return reloadHouse(house.code, data.viewerMemberId)
   })
 

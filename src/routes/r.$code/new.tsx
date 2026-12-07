@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useState } from "react"
 import { Navigate, createFileRoute, useNavigate } from "@tanstack/react-router"
-import { onlineManager, useMutation, useQuery } from "@tanstack/react-query"
+import {
+  onlineManager,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { toast } from "sonner"
 import { z } from "zod"
 import { HugeiconsIcon } from "@hugeicons/react"
-import {
-  Add01Icon,
-  MinusSignIcon,
-} from "@hugeicons/core-free-icons"
+import { Add01Icon, MinusSignIcon } from "@hugeicons/core-free-icons"
 
 import { HouseChargeForm } from "@/components/house/house-charge-form"
 import { CategoryChips } from "@/components/category-chips"
+import { ItemizedSplit } from "@/components/itemized-split"
 import { MemberPicker } from "@/components/member-picker"
 import { TicketPhotoPicker } from "@/components/ticket-photo-picker"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -54,12 +57,23 @@ import { parseRoomKind } from "@/lib/room-kind"
 import { useRoomIdentity } from "@/lib/room-identity"
 import { useRequireSignIn } from "@/lib/use-auth-user"
 import { CURRENCY_OPTIONS } from "@/lib/room-code"
-import { roomQueryOptions } from "@/lib/room-query"
+import { roomKeys, roomQueryOptions } from "@/lib/room-query"
 import { redistributeAmounts } from "@/lib/amount-split"
+import {
+  computeDinnerSplit,
+  emptyCheckPayload,
+  expenseSharesFromDinner,
+} from "@/lib/dinner-split"
+import type { CheckPayload } from "@/lib/dinner-split"
+import { itemizedCheckFor } from "@/lib/itemized-expense"
 import { equalSplitCents, formatMoney, partsSplitCents } from "@/lib/settle"
 import type { SplitMode } from "@/lib/schemas"
 import { scanReceipt } from "@/server/ocr"
-import type { ExpenseDto, RoomDto } from "@/server/rooms"
+import { updateExpense } from "@/server/rooms"
+import type { CheckDto, ExpenseDto, RoomDto } from "@/server/rooms"
+
+/** Equal, Parts and Amounts, or item by item from a ticket. */
+type SplitChoice = SplitMode | "ITEMS"
 
 type NewSearch = {
   edit?: string
@@ -185,12 +199,20 @@ function AddExpensePage() {
       throw new Error(`Unknown room kind: ${String(_never)}`)
     }
   }
+  // Trip expenses are edited in their sheet; one split by item comes here.
+  const editing = edit
+    ? (room.expenses.find((expense) => expense.id === edit) ?? null)
+    : null
+  const editingCheck = editing ? itemizedCheckFor(room, editing.id) : null
   return (
     <AddExpenseForm
+      key={editingCheck ? editing?.id : "new"}
       room={room}
       code={code}
       selfMemberId={memberId}
       navigate={navigate}
+      editing={editingCheck ? editing : null}
+      editingCheck={editingCheck}
     />
   )
 }
@@ -200,20 +222,23 @@ function AddExpenseForm({
   code,
   selfMemberId,
   navigate,
+  editing,
+  editingCheck,
 }: {
   room: RoomDto
   code: string
   selfMemberId: string
   navigate: ReturnType<typeof useNavigate>
+  editing: ExpenseDto | null
+  editingCheck: CheckDto | null
 }) {
+  const queryClient = useQueryClient()
   const defaultPaidBy = room.members.some((m) => m.id === selfMemberId)
     ? selfMemberId
     : (room.members[0]?.id ?? "")
-  const defaultCurrency = resolveLastCurrency(
-    room.code,
-    room.currencies,
-    room.currency
-  )
+  const defaultCurrency =
+    editing?.currency ??
+    resolveLastCurrency(room.code, room.currencies, room.currency)
 
   const isOnline = useOnlineStatus()
   const requireSignIn = useRequireSignIn()
@@ -221,16 +246,37 @@ function AddExpenseForm({
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      title: "",
-      category: "",
-      amount: "",
+      title: editing?.title ?? "",
+      category: editing?.category ?? "",
+      amount: editing
+        ? centsToAtmDigits(
+            editing.amountCents,
+            currencyFractionDigits(editing.currency)
+          )
+        : "",
       currency: defaultCurrency,
-      paidById: defaultPaidBy,
+      paidById: editing?.paidById ?? defaultPaidBy,
     },
   })
 
   const [isPersonal, setIsPersonal] = useState(false)
-  const [splitMode, setSplitMode] = useState<SplitMode>("EQUAL")
+  const [splitMode, setSplitMode] = useState<SplitChoice>(
+    editingCheck ? "ITEMS" : "EQUAL"
+  )
+  const [itemsPayload, setItemsPayload] = useState<CheckPayload>(
+    () => editingCheck?.payload ?? emptyCheckPayload()
+  )
+  const itemsSplit = useMemo(
+    () =>
+      computeDinnerSplit({
+        items: itemsPayload.items,
+        adjustments: itemsPayload.adjustments,
+        tip: itemsPayload.tip,
+        notedTotalCents: itemsPayload.notedTotalCents,
+      }),
+    [itemsPayload]
+  )
+  const itemized = splitMode === "ITEMS" && !isPersonal
   const [included, setIncluded] = useState<Set<string>>(
     () => new Set(room.members.map((m) => m.id))
   )
@@ -272,6 +318,18 @@ function AddExpenseForm({
     () => atmDigitsToCents(amountDigits, fractionDigits),
     [amountDigits, fractionDigits]
   )
+
+  // Split by item: the ticket sets the amount.
+  useEffect(() => {
+    if (!itemized) return
+    form.setValue(
+      "amount",
+      itemsSplit.totalCents > 0
+        ? centsToAtmDigits(itemsSplit.totalCents, fractionDigits)
+        : "",
+      { shouldValidate: form.formState.isSubmitted }
+    )
+  }, [itemized, itemsSplit.totalCents, fractionDigits, form])
 
   const activeMemberIds = useMemo(() => {
     if (isPersonal) return [selfMemberId]
@@ -395,6 +453,24 @@ function AddExpenseForm({
     },
   })
 
+  const updateMutation = useMutation({
+    mutationFn: (vars: AddExpenseMutationVars & { expenseId: string }) => {
+      const { clientId: _clientId, ...input } = vars
+      return updateExpense({ data: input })
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: roomKeys.room(code) })
+      toast.success("Expense updated")
+      await navigate({ to: "/r/$code", params: { code } })
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof Error ? error.message : "Could not save expense"
+      )
+    },
+  })
+  const saving = mutation.isPending || updateMutation.isPending
+
   function toggleMember(memberId: string) {
     setSplitError(null)
     setIncluded((prev) => {
@@ -437,7 +513,7 @@ function AddExpenseForm({
   }
 
   function onSplitModeChange(value: string) {
-    const mode = value as SplitMode
+    const mode = value as SplitChoice
     setSplitMode(mode)
     setSplitError(null)
     if (mode === "AMOUNT") {
@@ -494,7 +570,13 @@ function AddExpenseForm({
   function onSubmit(values: FormValues) {
     setSplitError(null)
     const fd = currencyFractionDigits(values.currency)
-    const cents = atmDigitsToCents(values.amount, fd)
+    const cents = itemized
+      ? itemsSplit.totalCents
+      : atmDigitsToCents(values.amount, fd)
+    if (itemized && !itemsSplit.canConfirm) {
+      setSplitError(itemsSplit.confirmBlockReason ?? "Assign every item")
+      return
+    }
     if (cents <= 0) {
       form.setError("amount", { message: "Enter a valid amount" })
       return
@@ -506,12 +588,14 @@ function AddExpenseForm({
       amountCents?: number
     }>
     let paidById = values.paidById
-    let mode: SplitMode = splitMode
+    let mode: SplitMode = splitMode === "ITEMS" ? "AMOUNT" : splitMode
 
     if (isPersonal) {
       paidById = selfMemberId
       mode = "EQUAL"
       splits = [{ memberId: selfMemberId }]
+    } else if (itemized) {
+      splits = expenseSharesFromDinner(itemsSplit)
     } else if (splitMode === "PARTS") {
       const positive = room.members
         .filter((m) => (weights[m.id] ?? 0) > 0)
@@ -560,6 +644,12 @@ function AddExpenseForm({
       splitMode: mode,
       isPersonal,
       splits,
+      itemized: itemized ? itemsPayload : undefined,
+    }
+
+    if (editing) {
+      updateMutation.mutate({ ...vars, expenseId: editing.id })
+      return
     }
 
     mutation.mutate(vars)
@@ -578,11 +668,12 @@ function AddExpenseForm({
   return (
     <main className="page-gutter mx-auto max-w-content pt-2 pb-6">
       <h1 className="font-display text-[28px] leading-tight font-bold tracking-tight">
-        Add expense
+        {editing ? "Edit expense" : "Add expense"}
       </h1>
 
       <Form {...form}>
         <form
+          id="add-expense-form"
           onSubmit={form.handleSubmit(onSubmit)}
           className="mt-3 flex flex-col gap-5"
         >
@@ -599,6 +690,10 @@ function AddExpenseForm({
                       autoComplete="off"
                       placeholder={formatAtmAmount("", fractionDigits)}
                       className="text-right font-display text-xl tracking-tight tabular-nums"
+                      readOnly={itemized}
+                      aria-description={
+                        itemized ? "Adds up from the items" : undefined
+                      }
                       name={field.name}
                       ref={field.ref}
                       onBlur={field.onBlur}
@@ -678,7 +773,7 @@ function AddExpenseForm({
             )}
           />
 
-          {isOnline ? (
+          {isOnline && !itemized ? (
             <TicketPhotoPicker
               pending={ocrPending}
               pendingLabel="Reading receipt…"
@@ -689,18 +784,20 @@ function AddExpenseForm({
             />
           ) : null}
 
-          <label className="surface flex min-h-12 cursor-pointer items-center gap-3 px-4 py-2.5">
-            <Checkbox
-              checked={isPersonal}
-              onCheckedChange={(checked) => setPersonalMode(checked === true)}
-            />
-            <span className="min-w-0">
-              <span className="block text-[15px] font-medium">Personal</span>
-              <span className="block text-[13px] text-muted-foreground">
-                Only you see this · won’t change balances
+          {editing ? null : (
+            <label className="surface flex min-h-12 cursor-pointer items-center gap-3 px-4 py-2.5">
+              <Checkbox
+                checked={isPersonal}
+                onCheckedChange={(checked) => setPersonalMode(checked === true)}
+              />
+              <span className="min-w-0">
+                <span className="block text-[15px] font-medium">Personal</span>
+                <span className="block text-[13px] text-muted-foreground">
+                  Only you see this · won’t change balances
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+          )}
 
           {isPersonal ? null : (
             <FormField
@@ -727,7 +824,7 @@ function AddExpenseForm({
               <div className="flex flex-col gap-2">
                 <FormLabelStatic>Split between</FormLabelStatic>
                 <Tabs value={splitMode} onValueChange={onSplitModeChange}>
-                  <TabsList className="segmented w-full grid-cols-3 group-data-horizontal/tabs:h-9">
+                  <TabsList className="segmented w-full grid-cols-4 group-data-horizontal/tabs:h-9">
                     <TabsTrigger value="EQUAL" className="segmented-item">
                       Equal
                     </TabsTrigger>
@@ -737,146 +834,163 @@ function AddExpenseForm({
                     <TabsTrigger value="AMOUNT" className="segmented-item">
                       Amounts
                     </TabsTrigger>
+                    <TabsTrigger value="ITEMS" className="segmented-item">
+                      Items
+                    </TabsTrigger>
                   </TabsList>
                 </Tabs>
               </div>
 
-              <ul className="group-list">
-                {room.members.map((member) => {
-                  const isParts = splitMode === "PARTS"
-                  const weight = weights[member.id] ?? 0
-                  const active = isParts ? weight > 0 : included.has(member.id)
-                  const shareCents = preview[member.id] ?? 0
-                  return (
-                    <li key={member.id} className="group-row justify-between">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isParts
-                            ? setWeight(member.id, weight > 0 ? 0 : 1)
-                            : toggleMember(member.id)
+              {itemized ? null : (
+                <>
+                  <ul className="group-list">
+                    {room.members.map((member) => {
+                      const isParts = splitMode === "PARTS"
+                      const weight = weights[member.id] ?? 0
+                      const active = isParts
+                        ? weight > 0
+                        : included.has(member.id)
+                      const shareCents = preview[member.id] ?? 0
+                      return (
+                        <li
+                          key={member.id}
+                          className="group-row justify-between"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isParts
+                                ? setWeight(member.id, weight > 0 ? 0 : 1)
+                                : toggleMember(member.id)
+                            }
+                            className="row-hit flex min-h-10 min-w-0 flex-1 items-center gap-3 px-1 text-left text-[15px]"
+                          >
+                            <Avatar
+                              className={
+                                active
+                                  ? "size-8"
+                                  : "size-8 opacity-40 grayscale"
+                              }
+                            >
+                              <AvatarFallback className="bg-accent text-xs font-semibold text-accent-foreground">
+                                {initials(member.name)}
+                              </AvatarFallback>
+                            </Avatar>
+                            <span
+                              className={
+                                active
+                                  ? "truncate font-medium"
+                                  : "truncate text-muted-foreground"
+                              }
+                            >
+                              {member.name}
+                            </span>
+                          </button>
+
+                          {isParts ? (
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                className="size-8 rounded-full"
+                                onClick={() => setWeight(member.id, weight - 1)}
+                                disabled={weight <= 0}
+                                aria-label={`Fewer parts for ${member.name}`}
+                              >
+                                <HugeiconsIcon
+                                  icon={MinusSignIcon}
+                                  size={14}
+                                  strokeWidth={2}
+                                />
+                              </Button>
+                              <span className="w-5 text-center text-sm font-semibold tabular-nums">
+                                {weight}
+                              </span>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                className="size-8 rounded-full"
+                                onClick={() => setWeight(member.id, weight + 1)}
+                                aria-label={`More parts for ${member.name}`}
+                              >
+                                <HugeiconsIcon
+                                  icon={Add01Icon}
+                                  size={14}
+                                  strokeWidth={2}
+                                />
+                              </Button>
+                              <span className="w-16 text-right text-[13px] text-muted-foreground tabular-nums">
+                                {formatMoney(active ? shareCents : 0, currency)}
+                              </span>
+                            </div>
+                          ) : splitMode === "AMOUNT" ? (
+                            active ? (
+                              <Input
+                                inputMode="numeric"
+                                autoComplete="off"
+                                value={formatAtmAmountInput(
+                                  amounts[member.id] ?? "",
+                                  fractionDigits
+                                )}
+                                onChange={(e) => {
+                                  onAmountShareChange(
+                                    member.id,
+                                    atmDigitsFromInput(e.target.value)
+                                  )
+                                }}
+                                onFocus={(e) => e.target.select()}
+                                placeholder={formatAtmAmount(
+                                  "",
+                                  fractionDigits
+                                )}
+                                size="sm"
+                                className="w-28 text-right tabular-nums"
+                              />
+                            ) : (
+                              <span className="text-[13px] text-muted-foreground">
+                                Not included
+                              </span>
+                            )
+                          ) : active ? (
+                            <span className="text-[15px] font-medium tabular-nums">
+                              {formatMoney(shareCents, currency)}
+                            </span>
+                          ) : (
+                            <span className="text-[13px] text-muted-foreground">
+                              Not included
+                            </span>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+
+                  <div className="flex items-center justify-between px-4 text-[13px] text-muted-foreground">
+                    <span>
+                      {activeMemberIds.length} of {room.members.length} people
+                    </span>
+                    {splitMode === "AMOUNT" && amountCents > 0 ? (
+                      <span
+                        className={
+                          remainingCents === 0
+                            ? "font-medium text-primary"
+                            : "font-medium text-destructive"
                         }
-                        className="row-hit flex min-h-10 min-w-0 flex-1 items-center gap-3 px-1 text-left text-[15px]"
                       >
-                        <Avatar
-                          className={
-                            active ? "size-8" : "size-8 opacity-40 grayscale"
-                          }
-                        >
-                          <AvatarFallback className="bg-accent text-xs font-semibold text-accent-foreground">
-                            {initials(member.name)}
-                          </AvatarFallback>
-                        </Avatar>
-                        <span
-                          className={
-                            active
-                              ? "truncate font-medium"
-                              : "truncate text-muted-foreground"
-                          }
-                        >
-                          {member.name}
-                        </span>
-                      </button>
-
-                      {isParts ? (
-                        <div className="flex items-center gap-2">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            className="size-8 rounded-full"
-                            onClick={() => setWeight(member.id, weight - 1)}
-                            disabled={weight <= 0}
-                            aria-label={`Fewer parts for ${member.name}`}
-                          >
-                            <HugeiconsIcon
-                              icon={MinusSignIcon}
-                              size={14}
-                              strokeWidth={2}
-                            />
-                          </Button>
-                          <span className="w-5 text-center text-sm font-semibold tabular-nums">
-                            {weight}
-                          </span>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            className="size-8 rounded-full"
-                            onClick={() => setWeight(member.id, weight + 1)}
-                            aria-label={`More parts for ${member.name}`}
-                          >
-                            <HugeiconsIcon
-                              icon={Add01Icon}
-                              size={14}
-                              strokeWidth={2}
-                            />
-                          </Button>
-                          <span className="w-16 text-right text-[13px] text-muted-foreground tabular-nums">
-                            {formatMoney(active ? shareCents : 0, currency)}
-                          </span>
-                        </div>
-                      ) : splitMode === "AMOUNT" ? (
-                        active ? (
-                          <Input
-                            inputMode="numeric"
-                            autoComplete="off"
-                            value={formatAtmAmountInput(
-                              amounts[member.id] ?? "",
-                              fractionDigits
-                            )}
-                            onChange={(e) => {
-                              onAmountShareChange(
-                                member.id,
-                                atmDigitsFromInput(e.target.value)
-                              )
-                            }}
-                            onFocus={(e) => e.target.select()}
-                            placeholder={formatAtmAmount("", fractionDigits)}
-                            size="sm"
-                            className="w-28 text-right tabular-nums"
-                          />
-                        ) : (
-                          <span className="text-[13px] text-muted-foreground">
-                            Not included
-                          </span>
-                        )
-                      ) : active ? (
-                        <span className="text-[15px] font-medium tabular-nums">
-                          {formatMoney(shareCents, currency)}
-                        </span>
-                      ) : (
-                        <span className="text-[13px] text-muted-foreground">
-                          Not included
-                        </span>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-
-              <div className="flex items-center justify-between px-4 text-[13px] text-muted-foreground">
-                <span>
-                  {activeMemberIds.length} of {room.members.length} people
-                </span>
-                {splitMode === "AMOUNT" && amountCents > 0 ? (
-                  <span
-                    className={
-                      remainingCents === 0
-                        ? "font-medium text-primary"
-                        : "font-medium text-destructive"
-                    }
-                  >
-                    {remainingCents === 0
-                      ? "Balanced"
-                      : remainingCents > 0
-                        ? `${formatMoney(remainingCents, currency)} left`
-                        : `${formatMoney(-remainingCents, currency)} over`}
-                  </span>
-                ) : amountCents > 0 ? (
-                  <span>{formatMoney(assignedCents, currency)} split</span>
-                ) : null}
-              </div>
+                        {remainingCents === 0
+                          ? "Balanced"
+                          : remainingCents > 0
+                            ? `${formatMoney(remainingCents, currency)} left`
+                            : `${formatMoney(-remainingCents, currency)} over`}
+                      </span>
+                    ) : amountCents > 0 ? (
+                      <span>{formatMoney(assignedCents, currency)} split</span>
+                    ) : null}
+                  </div>
+                </>
+              )}
 
               {splitError ? (
                 <p className="px-4 text-[13px] text-destructive" role="alert">
@@ -885,16 +999,34 @@ function AddExpenseForm({
               ) : null}
             </div>
           )}
-
-          <Button
-            type="submit"
-            className="cta-lg"
-            disabled={mutation.isPending}
-          >
-            {mutation.isPending ? "Saving…" : "Save expense"}
-          </Button>
         </form>
       </Form>
+
+      {itemized ? (
+        <div className="mt-6">
+          <ItemizedSplit
+            code={room.code}
+            payload={itemsPayload}
+            setPayload={setItemsPayload}
+            members={room.members}
+            currency={currency}
+            selfMemberId={selfMemberId}
+            onPlaceName={(name) => {
+              if (form.getValues("title").trim()) return
+              form.setValue("title", name, { shouldValidate: true })
+            }}
+          />
+        </div>
+      ) : null}
+
+      <Button
+        type="submit"
+        form="add-expense-form"
+        className="cta-lg mt-5 w-full"
+        disabled={saving}
+      >
+        {saving ? "Saving…" : "Save expense"}
+      </Button>
     </main>
   )
 }

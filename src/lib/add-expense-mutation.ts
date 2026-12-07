@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { writeRoomCache } from "@/lib/room-cache"
 import { roomKeys } from "@/lib/room-query"
 import { equalSplitCents, partsSplitCents } from "@/lib/settle"
-import type { SplitMode } from "@/lib/schemas"
+import type { CheckPayloadInput, SplitMode } from "@/lib/schemas"
 import { addExpense } from "@/server/rooms"
 import type { ExpenseDto, RoomDto } from "@/server/rooms"
 
@@ -20,6 +20,8 @@ export type AddExpenseMutationVars = {
   splitMode: SplitMode
   isPersonal: boolean
   splits: Array<{ memberId: string; weight?: number; amountCents?: number }>
+  /** Split item by item; splits already hold each person's total. */
+  itemized?: CheckPayloadInput
 }
 
 type OptimisticContext = {

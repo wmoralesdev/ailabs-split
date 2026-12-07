@@ -41,7 +41,7 @@ import {
   PASTARIA_MESA_M11_MD,
 } from "@/lib/receipt-ocr-fixtures"
 import { normalizeRoomCode } from "@/lib/room-code"
-import { assertNotHousehold, parseRoomKind } from "@/lib/room-kind"
+import { parseRoomKind } from "@/lib/room-kind"
 
 const ALLOWED_MIME = new Set([
   "image/jpeg",
@@ -65,7 +65,7 @@ const OCR_REASONING_EFFORT: "minimal" | "low" =
 
 async function claimRoomOwnerIfOpen(code: string, userId: string) {
   await prisma.room.updateMany({
-    where: { code, ownerUserId: null },
+    where: { code, ownerUserId: null, kind: { not: "HOUSEHOLD" } },
     data: { ownerUserId: userId },
   })
 }
@@ -78,7 +78,11 @@ async function assertCanScanRoom(code: string, userId: string) {
   if (!room) {
     throw new Error("Trip not found")
   }
-  assertNotHousehold(room.kind)
+  // A house charge split by item reads its ticket here too.
+  if (parseRoomKind(room.kind) === "HOUSEHOLD") {
+    await assertCanScanHouse(code, userId)
+    return room
+  }
   assertHostDinnerEdit(room, userId)
   return room
 }

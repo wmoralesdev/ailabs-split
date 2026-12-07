@@ -4,6 +4,10 @@ import type { ZodType } from "zod"
 
 import { getAuthUserId } from "@/server/auth-user.server"
 import {
+  itemizedExpenseShares,
+  syncItemizedCheck,
+} from "@/server/itemized-expense.server"
+import {
   afterPeopleAdded,
   linkPendingSeatsForUser,
 } from "@/server/invites.server"
@@ -1078,7 +1082,10 @@ export const addExpense = createServerFn({ method: "POST" })
       data.currency && allowedCurrencies.includes(data.currency)
         ? data.currency
         : (data.currency ?? room.currency)
-    const { splitMode, shares } = buildExpenseShares(data)
+    const write = data.itemized
+      ? { ...data, ...itemizedExpenseShares(data.itemized, memberIds) }
+      : data
+    const { splitMode, shares } = buildExpenseShares(write)
 
     // Newest at top: list order is sortIndex asc, then createdAt desc.
     // Place new rows just above the current minimum sortIndex.
@@ -1089,29 +1096,42 @@ export const addExpense = createServerFn({ method: "POST" })
     const sortIndex =
       minSort._min.sortIndex == null ? 0 : minSort._min.sortIndex - 1
 
-    const expense = await prisma.expense.create({
-      data: {
-        roomId: room.id,
-        title: data.title,
-        amountCents: data.amountCents,
-        category: data.category,
-        currency,
-        splitMode,
-        isPersonal: data.isPersonal,
-        paidById: data.paidById,
-        sortIndex,
-        shares: {
-          create: shares.map((share) => ({
-            memberId: share.memberId,
-            amountCents: share.amountCents,
-            weight: share.weight,
-          })),
+    const expense = await prisma.$transaction(async (tx) => {
+      const created = await tx.expense.create({
+        data: {
+          roomId: room.id,
+          title: data.title,
+          amountCents: write.amountCents,
+          category: data.category,
+          currency,
+          splitMode,
+          isPersonal: data.isPersonal,
+          paidById: data.paidById,
+          sortIndex,
+          shares: {
+            create: shares.map((share) => ({
+              memberId: share.memberId,
+              amountCents: share.amountCents,
+              weight: share.weight,
+            })),
+          },
         },
-      },
-      include: {
-        paidBy: true,
-        shares: { include: { member: true } },
-      },
+        include: {
+          paidBy: true,
+          shares: { include: { member: true } },
+        },
+      })
+      if (data.itemized) {
+        await syncItemizedCheck(tx, {
+          roomId: room.id,
+          expenseId: created.id,
+          title: data.title,
+          currency,
+          paidById: data.paidById,
+          payload: data.itemized,
+        })
+      }
+      return created
     })
 
     await notifyNewExpense({
@@ -1156,17 +1176,20 @@ export const updateExpense = createServerFn({ method: "POST" })
       data.currency && allowedCurrencies.includes(data.currency)
         ? data.currency
         : (data.currency ?? room.currency)
-    const { splitMode, shares } = buildExpenseShares(data)
+    const write = data.itemized
+      ? { ...data, ...itemizedExpenseShares(data.itemized, memberIds) }
+      : data
+    const { splitMode, shares } = buildExpenseShares(write)
 
     const expense = await prisma.$transaction(async (tx) => {
       await tx.expenseShare.deleteMany({
         where: { expenseId: data.expenseId },
       })
-      return await tx.expense.update({
+      const updated = await tx.expense.update({
         where: { id: data.expenseId },
         data: {
           title: data.title,
-          amountCents: data.amountCents,
+          amountCents: write.amountCents,
           category: data.category,
           currency,
           splitMode,
@@ -1185,6 +1208,15 @@ export const updateExpense = createServerFn({ method: "POST" })
           shares: { include: { member: true } },
         },
       })
+      await syncItemizedCheck(tx, {
+        roomId: room.id,
+        expenseId: updated.id,
+        title: data.title,
+        currency,
+        paidById: data.paidById,
+        payload: data.itemized ?? null,
+      })
+      return updated
     })
 
     return expenseToDto(expense, room.currency, data.paidById)
@@ -1207,7 +1239,10 @@ export const deleteExpense = createServerFn({ method: "POST" })
     })
     if (!existing) throw new Error("Expense not found")
 
-    await prisma.expense.delete({ where: { id: data.expenseId } })
+    await prisma.$transaction([
+      prisma.check.deleteMany({ where: { expenseId: data.expenseId } }),
+      prisma.expense.delete({ where: { id: data.expenseId } }),
+    ])
     return { expenseId: data.expenseId }
   })
 

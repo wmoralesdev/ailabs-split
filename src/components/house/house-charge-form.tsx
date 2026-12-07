@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { HouseCategoryChips } from "@/components/house/house-category-chips"
 import { HouseDateChips } from "@/components/house/house-date-chips"
 import { HouseSplitEditor } from "@/components/house/house-split-editor"
+import { ItemizedSplit } from "@/components/itemized-split"
 import type { HouseSplitMember } from "@/components/house/house-split-editor"
 import { MonthStepper } from "@/components/house/month-stepper"
 import { MemberPicker } from "@/components/member-picker"
@@ -22,6 +23,13 @@ import {
   formatAtmAmount,
   formatAtmAmountInput,
 } from "@/lib/atm-amount"
+import {
+  computeDinnerSplit,
+  emptyCheckPayload,
+  expenseSharesFromDinner,
+} from "@/lib/dinner-split"
+import type { CheckPayload } from "@/lib/dinner-split"
+import { itemizedCheckFor } from "@/lib/itemized-expense"
 import { compressImageForOcr } from "@/lib/compress-image"
 import type { CompressedImage } from "@/lib/compress-image"
 import { runClientTicketOcr } from "@/lib/ocr-log"
@@ -32,7 +40,9 @@ import {
   formatMonth,
   isMovedOutOn,
   localIsoDate,
+  monthEnd,
   monthKey,
+  monthStart,
 } from "@/lib/house-month"
 import {
   canAddCharge,
@@ -173,6 +183,21 @@ export function HouseChargeForm({
           : []
       )
   )
+  const editingCheck = editing ? itemizedCheckFor(room, editing.id) : null
+  const [itemsOn, setItemsOn] = useState(editingCheck != null)
+  const [itemsPayload, setItemsPayload] = useState<CheckPayload>(
+    () => editingCheck?.payload ?? emptyCheckPayload()
+  )
+  const itemsSplit = useMemo(
+    () =>
+      computeDinnerSplit({
+        items: itemsPayload.items,
+        adjustments: itemsPayload.adjustments,
+        tip: itemsPayload.tip,
+        notedTotalCents: itemsPayload.notedTotalCents,
+      }),
+    [itemsPayload]
+  )
   const [splitError, setSplitError] = useState<string | null>(null)
   const [scanPending, setScanPending] = useState(false)
   const [scanKind, setScanKind] = useState<HouseScanKind | null>(null)
@@ -185,8 +210,12 @@ export function HouseChargeForm({
     { templateId: string; periodMonth: string } | null | undefined
   >(undefined)
 
-  const amountCents = atmDigitsToCents(amountDigits, fractionDigits)
   const activeDue = scanDue === undefined ? due : scanDue
+  // A due recurring charge keeps a plain split.
+  const itemized = itemsOn && !activeDue
+  const amountCents = itemized
+    ? itemsSplit.totalCents
+    : atmDigitsToCents(amountDigits, fractionDigits)
   const activeDueTemplate = activeDue
     ? (room.house?.templates.find((row) => row.id === activeDue.templateId) ??
       null)
@@ -198,6 +227,15 @@ export function HouseChargeForm({
     group:
       member.isGuest || isMovedOutOn(member.leftOn, today) ? "others" : "main",
   }))
+
+  // Who can be on a ticket for this month: the server refuses anyone else.
+  const itemMembers = room.members.filter((member) => {
+    const stay = houseMembers.find((entry) => entry.id === member.id)
+    if (!stay) return false
+    if (stay.leftOn && stay.leftOn < monthStart(periodMonth)) return false
+    if (stay.joinedOn && stay.joinedOn > monthEnd(periodMonth)) return false
+    return true
+  })
 
   useEffect(() => {
     if (periodTouched) return
@@ -270,7 +308,9 @@ export function HouseChargeForm({
 
   const mutation = useMutation({
     mutationFn: () => {
-      const splits = splitsFromState()
+      const splits = itemized
+        ? expenseSharesFromDinner(itemsSplit)
+        : splitsFromState()
       const payload = {
         code: room.code,
         viewerMemberId: actorId ?? undefined,
@@ -280,8 +320,9 @@ export function HouseChargeForm({
         paidById,
         periodMonth,
         paidOn,
-        splitMode,
+        splitMode: itemized ? ("AMOUNT" as const) : splitMode,
         splits,
+        itemized: itemized ? itemsPayload : undefined,
       }
       const receipt = pendingReceipt
         ? {
@@ -476,12 +517,20 @@ export function HouseChargeForm({
       )
       return
     }
+    if (itemized && !itemsSplit.canConfirm) {
+      setSplitError(itemsSplit.confirmBlockReason ?? "Assign every item")
+      return
+    }
     if (amountCents <= 0) {
-      toast.error("Enter a valid amount")
+      toast.error(itemized ? "Add the items" : "Enter a valid amount")
       return
     }
     if (!title.trim()) {
       toast.error("What was it?")
+      return
+    }
+    if (itemized) {
+      mutation.mutate()
       return
     }
     const splits = splitsFromState()
@@ -521,13 +570,14 @@ export function HouseChargeForm({
       </h1>
 
       <form
+        id="house-charge-form"
         className="mt-4 flex flex-col gap-5"
         onSubmit={(event) => {
           event.preventDefault()
           submit()
         }}
       >
-        {allowed ? (
+        {allowed && !itemized ? (
           <TicketPhotoPicker
             pending={scanPending}
             onFile={(file) => void onScan(file)}
@@ -580,7 +630,18 @@ export function HouseChargeForm({
             id="house-charge-amount"
             inputMode="numeric"
             autoComplete="off"
-            value={formatAtmAmountInput(amountDigits, fractionDigits)}
+            value={
+              itemized
+                ? amountCents > 0
+                  ? formatAtmAmountInput(
+                      centsToAtmDigits(amountCents, fractionDigits),
+                      fractionDigits
+                    )
+                  : ""
+                : formatAtmAmountInput(amountDigits, fractionDigits)
+            }
+            readOnly={itemized}
+            aria-description={itemized ? "Adds up from the items" : undefined}
             onChange={(event) =>
               setAmountDigits(atmDigitsFromInput(event.target.value))
             }
@@ -651,11 +712,20 @@ export function HouseChargeForm({
 
         <HouseSplitEditor
           members={splitMembers}
-          splitMode={splitMode}
+          splitMode={itemized ? "ITEMS" : splitMode}
           onSplitModeChange={(mode) => {
+            setItemsOn(false)
             setSplitMode(mode)
             setSplitError(null)
           }}
+          onItems={
+            activeDue
+              ? undefined
+              : () => {
+                  setItemsOn(true)
+                  setSplitError(null)
+                }
+          }
           included={included}
           onToggle={toggleMember}
           onEveryone={onEveryone}
@@ -675,15 +745,36 @@ export function HouseChargeForm({
           amountCents={amountCents}
           error={splitError}
         />
-
-        <Button
-          type="submit"
-          className="cta-lg"
-          disabled={mutation.isPending || !allowed}
-        >
-          {mutation.isPending ? "Saving…" : editing ? "Save" : "Add charge"}
-        </Button>
       </form>
+
+      {itemized ? (
+        <div className="mt-6">
+          <ItemizedSplit
+            code={room.code}
+            payload={itemsPayload}
+            setPayload={setItemsPayload}
+            members={itemMembers}
+            currency={room.currency}
+            selfMemberId={actorId ?? ""}
+            onPlaceName={(name) => {
+              if (title.trim()) return
+              setTitle(name)
+              if (!categoryTouched) {
+                setCategory(suggestHouseCategory(name) ?? initialCategory)
+              }
+            }}
+          />
+        </div>
+      ) : null}
+
+      <Button
+        type="submit"
+        form="house-charge-form"
+        className="cta-lg mt-5 w-full"
+        disabled={mutation.isPending || !allowed}
+      >
+        {mutation.isPending ? "Saving…" : editing ? "Save" : "Add charge"}
+      </Button>
     </main>
   )
 }

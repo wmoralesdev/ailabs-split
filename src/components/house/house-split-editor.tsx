@@ -12,6 +12,7 @@ import {
 } from "@/lib/atm-amount"
 import type { SplitMode } from "@/lib/schemas"
 import { formatMoney } from "@/lib/settle"
+import { cn } from "@/lib/utils"
 
 export type HouseSplitMember = {
   id: string
@@ -23,6 +24,7 @@ export function HouseSplitEditor({
   members,
   splitMode,
   onSplitModeChange,
+  onItems,
   included,
   onToggle,
   onEveryone,
@@ -37,8 +39,10 @@ export function HouseSplitEditor({
   error,
 }: {
   members: HouseSplitMember[]
-  splitMode: SplitMode
+  splitMode: SplitMode | "ITEMS"
   onSplitModeChange: (mode: SplitMode) => void
+  /** Offers an Items tab; the item editor itself renders outside. */
+  onItems?: () => void
   included: Set<string>
   onToggle: (memberId: string) => void
   onEveryone: () => void
@@ -71,9 +75,17 @@ export function HouseSplitEditor({
       </p>
       <Tabs
         value={splitMode}
-        onValueChange={(value) => onSplitModeChange(value as SplitMode)}
+        onValueChange={(value) => {
+          if (value === "ITEMS") onItems?.()
+          else onSplitModeChange(value as SplitMode)
+        }}
       >
-        <TabsList className="segmented w-full grid-cols-3 group-data-horizontal/tabs:h-9">
+        <TabsList
+          className={cn(
+            "segmented w-full group-data-horizontal/tabs:h-9",
+            onItems ? "grid-cols-4" : "grid-cols-3"
+          )}
+        >
           <TabsTrigger value="EQUAL" className="segmented-item">
             Equal
           </TabsTrigger>
@@ -83,10 +95,15 @@ export function HouseSplitEditor({
           <TabsTrigger value="AMOUNT" className="segmented-item">
             Amounts
           </TabsTrigger>
+          {onItems ? (
+            <TabsTrigger value="ITEMS" className="segmented-item">
+              Items
+            </TabsTrigger>
+          ) : null}
         </TabsList>
       </Tabs>
 
-      {splitMode === "EQUAL" ? (
+      {splitMode === "ITEMS" ? null : splitMode === "EQUAL" ? (
         <div className="flex flex-col gap-2">
           <ChipRow role="group" aria-label="Split" bleed>
             <EveryoneChip pressed={allMainOn} onClick={onEveryone} />
@@ -225,28 +242,30 @@ export function HouseSplitEditor({
         </ul>
       )}
 
-      <div className="flex items-center justify-between px-1 text-[13px] text-muted-foreground">
-        <span>
-          {activeCount} of {members.length} people
-        </span>
-        {splitMode === "AMOUNT" && amountCents > 0 ? (
-          <span
-            className={
-              remaining === 0
-                ? "font-medium text-primary"
-                : "font-medium text-destructive"
-            }
-          >
-            {remaining === 0
-              ? "Balanced"
-              : remaining > 0
-                ? `${formatMoney(remaining, currency)} left`
-                : `${formatMoney(-remaining, currency)} over`}
+      {splitMode === "ITEMS" ? null : (
+        <div className="flex items-center justify-between px-1 text-[13px] text-muted-foreground">
+          <span>
+            {activeCount} of {members.length} people
           </span>
-        ) : amountCents > 0 ? (
-          <span>{formatMoney(assigned, currency)} split</span>
-        ) : null}
-      </div>
+          {splitMode === "AMOUNT" && amountCents > 0 ? (
+            <span
+              className={
+                remaining === 0
+                  ? "font-medium text-primary"
+                  : "font-medium text-destructive"
+              }
+            >
+              {remaining === 0
+                ? "Balanced"
+                : remaining > 0
+                  ? `${formatMoney(remaining, currency)} left`
+                  : `${formatMoney(-remaining, currency)} over`}
+            </span>
+          ) : amountCents > 0 ? (
+            <span>{formatMoney(assigned, currency)} split</span>
+          ) : null}
+        </div>
+      )}
       {error ? (
         <p className="text-[13px] text-destructive" role="alert">
           {error}
