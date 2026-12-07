@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import {
+  ArrowRight01Icon,
+  CheckmarkCircle02Icon,
+} from "@hugeicons/core-free-icons"
 import { toast } from "sonner"
 
 import { PaymentProofSheet } from "@/components/payment-proof-sheet"
@@ -23,14 +26,17 @@ import {
   formatLinePayHint,
   formatPayAllSummary,
   amountWithCode,
+  formatGroupAmount,
   formatSettleDetail,
+  incomingGroups,
   joinPersonNames,
   outgoingSettleItems,
   readHiddenDinnerCodes,
 } from "@/lib/dinner-settle-all"
-import type { DinnerSettleLine } from "@/lib/dinner-settle-all"
+import type { DinnerSettleLine, ReceiveItem } from "@/lib/dinner-settle-all"
 import { mergeHiddenRoomCodes } from "@/lib/hidden-rooms"
 import { recallMember } from "@/lib/member-storage"
+import { formatMoney } from "@/lib/settle"
 import { listRecentTrips } from "@/lib/recent-trips"
 import { roomKeys, roomQueryOptions } from "@/lib/room-query"
 import { deleteSettlements, recordSettlements } from "@/server/rooms"
@@ -162,17 +168,50 @@ export function ToSettleCard({
     },
   })
 
+  const [receivingKey, setReceivingKey] = useState<string | null>(null)
+  const receiveMutation = useMutation({
+    mutationFn: (input: { key: string; label: string; items: ReceiveItem[] }) =>
+      recordSettlements({ data: { items: input.items } }),
+    onMutate: (input) => setReceivingKey(input.key),
+    onSettled: () => setReceivingKey(null),
+    onSuccess: async (created, input) => {
+      await invalidateLines()
+      toast.success(input.label, {
+        action: {
+          label: "Undo",
+          onClick: () =>
+            deleteMutation.mutate(
+              created.map((settlement) => ({
+                code: settlement.code,
+                settlementId: settlement.id,
+              }))
+            ),
+        },
+      })
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof Error ? error.message : "Could not mark received"
+      )
+    },
+  })
+
   if (waiting && !card) return null
   if (!card) return null
 
   const detail = formatSettleDetail(card)
+  const groups = incomingGroups(card.lines)
+  const payLines = card.lines.filter((line) => line.oweCents > 0)
+  const busy = receiveMutation.isPending || deleteMutation.isPending
   const showCode = card.buckets.length > 1
   const owe = card.buckets
     .filter((bucket) => bucket.oweCents > 0)
     .map((bucket) => amountWithCode(bucket.oweCents, bucket.currency, showCode))
   const owed = card.buckets
     .filter((bucket) => bucket.owedCents > 0)
-    .map((bucket) => amountWithCode(bucket.owedCents, bucket.currency, showCode))
+    .map((bucket) =>
+      amountWithCode(bucket.owedCents, bucket.currency, showCode)
+    )
   const sides = [
     ...(owe.length > 0
       ? [
@@ -276,35 +315,131 @@ export function ToSettleCard({
               </SheetDescription>
             </SheetHeader>
 
-            <ul className="group-list mx-4 mb-4">
-              {card.lines.map((line) => (
-                <li key={line.code}>
-                  <button
-                    type="button"
-                    className="group-row-hit w-full text-left"
-                    onClick={() => openDinnerSettle(line.code)}
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+              {payLines.length > 0 ? (
+                <section>
+                  <h3 className="px-1 pb-1.5 text-[13px] font-medium text-muted-foreground">
+                    You pay
+                  </h3>
+                  <ul className="group-list">
+                    {payLines.map((line) => (
+                      <li key={line.code}>
+                        <button
+                          type="button"
+                          className="group-row-hit w-full text-left"
+                          onClick={() => openDinnerSettle(line.code)}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium text-foreground">
+                              {line.name}
+                            </span>
+                            <span className="mt-0.5 block text-[13px] text-muted-foreground">
+                              {formatLinePayHint(line)}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-[15px] font-semibold tabular-nums">
+                            {formatLineAmount(line)}
+                          </span>
+                          <HugeiconsIcon
+                            icon={ArrowRight01Icon}
+                            size={16}
+                            strokeWidth={2}
+                            className="shrink-0 text-muted-foreground"
+                          />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+
+              {groups.map((group) => {
+                const total = formatGroupAmount(group)
+                const groupLabel = `Marked ${total} from ${group.name} received`
+                return (
+                  <section
+                    key={group.key}
+                    className={
+                      payLines.length > 0 || group !== groups[0] ? "mt-5" : ""
+                    }
                   >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium text-foreground">
-                        {line.name}
-                      </span>
-                      <span className="mt-0.5 block text-[13px] text-muted-foreground">
-                        {formatLinePayHint(line)}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-[15px] font-semibold tabular-nums">
-                      {formatLineAmount(line)}
-                    </span>
-                    <HugeiconsIcon
-                      icon={ArrowRight01Icon}
-                      size={16}
-                      strokeWidth={2}
-                      className="shrink-0 text-muted-foreground"
-                    />
-                  </button>
-                </li>
-              ))}
-            </ul>
+                    <h3 className="flex items-baseline justify-between gap-3 px-1 pb-1.5 text-[13px] font-medium text-muted-foreground">
+                      <span className="truncate">From {group.name}</span>
+                      <span className="shrink-0 tabular-nums">{total}</span>
+                    </h3>
+                    <ul className="group-list">
+                      {group.rows.map((row) => {
+                        const amount = formatMoney(
+                          row.amountCents,
+                          row.currency
+                        )
+                        const saving = receivingKey === row.key
+                        return (
+                          <li key={row.key} className="flex items-center">
+                            <button
+                              type="button"
+                              className="group-row-hit min-w-0 flex-1 pr-2 text-left"
+                              onClick={() => openDinnerSettle(row.code)}
+                            >
+                              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                                {row.billName}
+                              </span>
+                              <span className="shrink-0 text-[15px] font-semibold tabular-nums">
+                                {amount}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-label={`Mark ${amount} from ${group.name} for ${row.billName} received`}
+                              title="Mark received"
+                              onClick={() =>
+                                receiveMutation.mutate({
+                                  key: row.key,
+                                  label: `Marked ${amount} from ${group.name} received`,
+                                  items: row.items,
+                                })
+                              }
+                              className="mr-2 flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[saving=true]:text-primary"
+                              data-saving={saving}
+                            >
+                              <HugeiconsIcon
+                                icon={CheckmarkCircle02Icon}
+                                size={24}
+                                strokeWidth={1.75}
+                                className={
+                                  saving ? "motion-safe:animate-pulse" : ""
+                                }
+                              />
+                            </button>
+                          </li>
+                        )
+                      })}
+                      {group.rows.length > 1 ? (
+                        <li>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="group-row-hit w-full justify-center font-semibold text-primary disabled:opacity-50"
+                            onClick={() =>
+                              receiveMutation.mutate({
+                                key: group.key,
+                                label: groupLabel,
+                                items: group.items,
+                              })
+                            }
+                          >
+                            {receivingKey === group.key
+                              ? "Saving…"
+                              : `Mark all ${total} from ${group.name} received`}
+                          </button>
+                        </li>
+                      ) : null}
+                    </ul>
+                  </section>
+                )
+              })}
+            </div>
 
             {payAll ? (
               <SheetFooter className="pb-safe border-t border-border px-4 pt-3">

@@ -224,15 +224,9 @@ export function formatSettleHeadlines(card: SettleAllCard): string[] {
   return headlines
 }
 
+/** Sheet subtitle: the sections below name who pays whom. */
 export function formatSettleDetail(card: SettleAllCard): string {
-  const bills = `${card.dinnerCount} ${card.dinnerCount === 1 ? "bill" : "bills"}`
-  if (card.payeeNames.length > 0) {
-    return `${bills} · Pay ${joinPersonNames(card.payeeNames)}`
-  }
-  if (card.payerNames.length > 0) {
-    return `${bills} · From ${joinPersonNames(card.payerNames)}`
-  }
-  return bills
+  return `${card.dinnerCount} ${card.dinnerCount === 1 ? "bill" : "bills"}`
 }
 
 export function formatLineAmount(line: DinnerSettleLine): string {
@@ -288,4 +282,91 @@ export function formatPayAllSummary(card: SettleAllCard): {
     sentence,
     amountLabel: amounts.join(" · "),
   }
+}
+
+export type ReceiveItem = {
+  code: string
+  fromMemberId: string
+  toMemberId: string
+  amountCents: number
+  currency: string
+}
+
+export type ReceiveRow = {
+  /** Stable per bill + payer; one tap marks this bill's share received. */
+  key: string
+  code: string
+  billName: string
+  amountCents: number
+  currency: string
+  items: ReceiveItem[]
+}
+
+export type ReceiveGroup = {
+  /** Names are per bill, so one person across bills is matched by name. */
+  key: string
+  name: string
+  rows: ReceiveRow[]
+  buckets: Array<{ currency: string; cents: number }>
+  items: ReceiveItem[]
+}
+
+/** What each person still owes you, one group per person, bills in order. */
+export function incomingGroups(
+  lines: readonly DinnerSettleLine[]
+): ReceiveGroup[] {
+  const order: string[] = []
+  const byKey = new Map<string, ReceiveGroup>()
+  for (const line of lines) {
+    const rowsByPayer = new Map<string, ReceiveRow>()
+    for (const transfer of line.incoming) {
+      const name = transfer.fromName.trim()
+      const key = name.toLocaleLowerCase()
+      let group = byKey.get(key)
+      if (!group) {
+        group = { key, name, rows: [], buckets: [], items: [] }
+        byKey.set(key, group)
+        order.push(key)
+      }
+      const item: ReceiveItem = {
+        code: line.code,
+        fromMemberId: transfer.fromId,
+        toMemberId: transfer.toId,
+        amountCents: transfer.amountCents,
+        currency: line.currency,
+      }
+      let row = rowsByPayer.get(key)
+      if (!row) {
+        row = {
+          key: `${line.code}:${key}`,
+          code: line.code,
+          billName: line.name,
+          amountCents: 0,
+          currency: line.currency,
+          items: [],
+        }
+        rowsByPayer.set(key, row)
+        group.rows.push(row)
+      }
+      row.amountCents += transfer.amountCents
+      row.items.push(item)
+      group.items.push(item)
+      const bucket = group.buckets.find((b) => b.currency === line.currency)
+      if (bucket) bucket.cents += transfer.amountCents
+      else
+        group.buckets.push({
+          currency: line.currency,
+          cents: transfer.amountCents,
+        })
+    }
+  }
+  return order.map((key) => byKey.get(key)!)
+}
+
+/** "$27.29" or "$27.29 · Q40.00 GTQ" when a person owes in several currencies. */
+export function formatGroupAmount(group: ReceiveGroup): string {
+  const showCode = group.buckets.length > 1
+  return group.buckets
+    .map((bucket) => amountWithCode(bucket.cents, bucket.currency, showCode))
+    .join(" · ")
 }
