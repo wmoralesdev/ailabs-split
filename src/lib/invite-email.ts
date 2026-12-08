@@ -1,4 +1,5 @@
-import { roomKindNoun } from "@/lib/room-kind"
+import { renderEmail } from "@/lib/email-layout"
+import { roomKindLabel, roomKindNoun } from "@/lib/room-kind"
 import type { RoomKind } from "@/lib/room-kind"
 import { formatMoney } from "@/lib/settle"
 
@@ -25,14 +26,7 @@ export type InviteSummary = {
   }>
 }
 
-export function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
-}
+export { escapeHtml } from "@/lib/email-layout"
 
 /** Group amounts by currency, biggest first. */
 export function sumByCurrency(
@@ -89,58 +83,47 @@ export function buildInviteEmail(summary: InviteSummary): {
   html: string
 } {
   const lines = inviteSummaryLines(summary)
-  const subject = `${summary.inviterName} added you to “${summary.roomName}” on Split`
-
-  const recentText = summary.recent.map(
-    (row) =>
-      `- ${row.title}: ${formatMoney(row.amountCents, row.currency)} (paid by ${row.paidBy})`
+  const noun = roomKindNoun(summary.kind)
+  const others = summary.members.filter(
+    (name) => name.toLowerCase() !== summary.recipientName.toLowerCase()
   )
-  const text = [
-    `Hi ${summary.recipientName},`,
-    "",
-    `${lines.headline}.`,
-    lines.people,
-    ...(lines.spent ? [lines.spent] : []),
-    ...(lines.share ? [lines.share] : []),
-    ...(recentText.length ? ["", "Latest:", ...recentText] : []),
-    "",
-    `Open it: ${summary.url}`,
-    `Code: ${summary.code}`,
-    "",
-    "Sign in with this email and it shows up on your Split home.",
-  ].join("\n")
+  const share = summary.yourShare.length ? money(summary.yourShare) : null
 
-  const e = escapeHtml
-  const recentHtml = summary.recent.length
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0 0;border-top:1px solid #e7e5e4">
-${summary.recent
-  .map(
-    (row) => `<tr>
-<td style="padding:10px 0;border-bottom:1px solid #e7e5e4;font-size:15px;color:#1c1917">${e(row.title)}<br><span style="font-size:13px;color:#78716c">Paid by ${e(row.paidBy)}</span></td>
-<td align="right" style="padding:10px 0;border-bottom:1px solid #e7e5e4;font-size:15px;color:#1c1917;white-space:nowrap">${e(formatMoney(row.amountCents, row.currency))}</td>
-</tr>`
-  )
-  .join("\n")}
-</table>`
-    : ""
-
-  const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(subject)}</title></head>
-<body style="margin:0;padding:0;background:#f5f5f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 16px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:16px">
-<tr><td style="padding:28px 24px">
-<p style="margin:0 0 4px;font-size:13px;color:#78716c">Split</p>
-<h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#1c1917">${e(lines.headline)}</h1>
-<p style="margin:0 0 6px;font-size:15px;color:#44403c">${e(lines.people)}</p>
-${lines.spent ? `<p style="margin:0 0 6px;font-size:15px;color:#44403c">${e(lines.spent)}</p>` : ""}
-${lines.share ? `<p style="margin:0 0 6px;font-size:15px;font-weight:600;color:#1c1917">${e(lines.share)}</p>` : ""}
-${recentHtml}
-<p style="margin:24px 0 8px"><a href="${e(summary.url)}" style="display:inline-block;background:#1c1917;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:12px 20px;border-radius:999px">Open ${e(summary.roomName)}</a></p>
-<p style="margin:0;font-size:13px;color:#78716c">Code ${e(summary.code)}. Sign in with this email and it shows up on your Split home.</p>
-</td></tr></table>
-</td></tr></table>
-</body></html>`
-
-  return { subject, text, html }
+  return renderEmail({
+    subject: `${summary.inviterName} added you to “${summary.roomName}” on Split`,
+    preheader: [lines.people, lines.spent].filter(Boolean).join(" "),
+    origin: new URL(summary.url).origin,
+    greetingName: summary.recipientName,
+    intro: [
+      `${summary.inviterName} added you to the ${noun} “${summary.roomName}” on Split.${
+        share ? ` Your part so far is ${share}.` : ""
+      }`,
+      "Sign in with this email and it shows up on your Split home.",
+    ],
+    card: {
+      title: roomKindLabel(summary.kind),
+      status: { label: "You're in", tone: "purple" },
+      figure: { kind: "text", value: summary.roomName },
+      notes: [
+        others.length
+          ? `With ${joinNames(others)}`
+          : "Just you for now",
+        ...(lines.spent ? [lines.spent] : []),
+      ],
+      foot: share
+        ? { label: "Your part so far", value: share }
+        : { label: "Added by", value: summary.inviterName },
+    },
+    rowsTitle: "Latest expenses",
+    rows: summary.recent.map((row) => ({
+      label: row.title,
+      detail: `Paid by ${row.paidBy}`,
+      amount: formatMoney(row.amountCents, row.currency),
+    })),
+    cta: { label: `Open ${summary.roomName}`, url: summary.url },
+    ctaNote: `Room code ${summary.code}`,
+    footer: {
+      text: `You got this because ${summary.inviterName} added you on Split with this address. Not you? Just ignore it.`,
+    },
+  })
 }

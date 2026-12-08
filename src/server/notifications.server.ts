@@ -7,7 +7,7 @@ import type { EmailNotificationId, EmailPrefs } from "@/lib/email-notifications"
 import { buildNotificationEmail } from "@/lib/notification-email"
 import type { NotificationEmailInput } from "@/lib/notification-email"
 import { prisma } from "@/lib/prisma"
-import { parseRoomKind, roomKindNoun } from "@/lib/room-kind"
+import { parseRoomKind, roomKindLabel, roomKindNoun } from "@/lib/room-kind"
 import { formatMoney } from "@/lib/settle"
 import { primaryEmailForUser } from "@/server/clerk-users.server"
 import { appOrigin, emailConfigured, sendEmail } from "@/server/email.server"
@@ -24,7 +24,7 @@ export async function loadEmailPrefs(userId: string): Promise<EmailPrefs> {
   }
 }
 
-type Draft = Omit<NotificationEmailInput, "settingsUrl" | "reason">
+type Draft = Omit<NotificationEmailInput, "settingsUrl" | "reason" | "origin">
 type Outgoing = { userId: string; draft: Draft }
 
 /** Notification emails one account may get per hour (in-memory, per isolate). */
@@ -79,7 +79,8 @@ async function sendToAccounts(
   if (outgoing.length === 0 || !emailConfigured()) return
   const prefs = await prefsFor(outgoing.map((item) => item.userId))
   const label = EMAIL_NOTIFICATIONS.find((entry) => entry.id === id)?.label
-  const settingsUrl = `${appOrigin()}/settings`
+  const origin = appOrigin()
+  const settingsUrl = `${origin}/settings`
   await Promise.all(
     outgoing.map(async ({ userId, draft }) => {
       try {
@@ -90,6 +91,7 @@ async function sendToAccounts(
         if (!to) return
         const message = buildNotificationEmail({
           ...draft,
+          origin,
           settingsUrl,
           reason: `You get this because “${label ?? id}” is on in your Split emails.`,
         })
@@ -134,7 +136,9 @@ export async function notifyNewExpense(input: {
           },
         },
         paidBy: { select: { name: true, userId: true } },
-        shares: { include: { member: { select: { userId: true } } } },
+        shares: {
+          include: { member: { select: { name: true, userId: true } } },
+        },
       },
     })
     if (!expense || expense.isPersonal) return
@@ -152,19 +156,42 @@ export async function notifyNewExpense(input: {
         continue
       }
       const paidByYou = expense.paidBy.userId === userId
+      const part = formatMoney(share.amountCents, currency)
       outgoing.push({
         userId,
         draft: {
           subject: `${expense.title}: ${total} in “${expense.room.name}”`,
-          heading: `${who} added “${expense.title}” to ${expense.room.name}`,
-          lines: [
-            `${total} ${noun}, paid by ${paidByYou ? "you" : expense.paidBy.name}.`,
+          preheader: `Your part is ${part}. ${total} ${noun}, paid by ${paidByYou ? "you" : expense.paidBy.name}.`,
+          greetingName: share.member.name,
+          intro: [
+            `${who} added “${expense.title}” to ${expense.room.name}. It was ${total} and ${paidByYou ? "you paid it" : `${expense.paidBy.name} paid it`}.`,
           ],
-          emphasis: `Your part: ${formatMoney(share.amountCents, currency)}`,
+          card: {
+            title: expense.room.name,
+            titleMuted: roomKindNoun(kind),
+            status: paidByYou
+              ? { label: "You paid", tone: "green" }
+              : {
+                  label: kind === "HOUSEHOLD" ? "New charge" : "New expense",
+                  tone: "purple",
+                },
+            figure: { kind: "amount", value: part },
+            notes: ["Your part", `of ${total} · ${expense.title}`],
+            foot: {
+              label: "Paid by",
+              value: paidByYou ? "You" : expense.paidBy.name,
+            },
+          },
           cta: {
             label: `Open ${expense.room.name}`,
             url: roomUrl(expense.room.code),
           },
+          links: [
+            {
+              label: "See balances",
+              url: roomUrl(expense.room.code, "/settle"),
+            },
+          ],
         },
       })
     }
@@ -192,12 +219,18 @@ export async function notifyBillReady(input: {
           },
         },
         paidBy: { select: { id: true, name: true } },
-        shares: { include: { member: { select: { id: true, userId: true } } } },
+        shares: {
+          include: {
+            member: { select: { id: true, name: true, userId: true } },
+          },
+        },
       },
     })
     if (!expense) return
     const currency = expense.currency ?? expense.room.currency
     const who = actorName(expense.room.members, input.actorUserId)
+    const total = formatMoney(expense.amountCents, currency)
+    const payer = expense.paidBy.name
 
     const outgoing: Outgoing[] = []
     for (const share of expense.shares) {
@@ -211,11 +244,19 @@ export async function notifyBillReady(input: {
         userId,
         draft: {
           subject: `Your part of “${expense.room.name}” is ${part}`,
-          heading: `${who} closed the bill for ${expense.room.name}`,
-          lines: [
-            `Total ${formatMoney(expense.amountCents, currency)}. ${expense.paidBy.name} paid it.`,
+          preheader: `${who} closed the bill. Pay ${payer} ${part}.`,
+          greetingName: share.member.name,
+          intro: [
+            `${who} closed the bill for ${expense.room.name}. The total was ${total} and ${payer} paid it, so your part goes to ${payer}.`,
           ],
-          emphasis: `Your part: ${part}. Pay ${expense.paidBy.name}.`,
+          card: {
+            title: expense.room.name,
+            titleMuted: "bill",
+            status: { label: "To pay", tone: "amber" },
+            figure: { kind: "amount", value: part },
+            notes: ["Your part", `of ${total} total`],
+            foot: { label: "Pay", value: payer },
+          },
           cta: { label: "See the bill", url: roomUrl(expense.room.code) },
         },
       })
@@ -243,6 +284,7 @@ export async function notifyPayments(input: {
           select: {
             code: true,
             name: true,
+            kind: true,
             members: { select: { name: true, userId: true } },
           },
         },
@@ -253,10 +295,14 @@ export async function notifyPayments(input: {
 
     type Line = {
       who: string
+      self: string
       direction: "in" | "out"
       other: string
+      cents: number
+      currency: string
       amount: string
       roomName: string
+      roomNoun: string
       code: string
     }
     const byUser = new Map<string, Line[]>()
@@ -266,11 +312,13 @@ export async function notifyPayments(input: {
       const sides = [
         {
           userId: row.toMember.userId,
+          self: row.toMember.name,
           direction: "in" as const,
           other: row.fromMember.name,
         },
         {
           userId: row.fromMember.userId,
+          self: row.fromMember.name,
           direction: "out" as const,
           other: row.toMember.name,
         },
@@ -280,10 +328,14 @@ export async function notifyPayments(input: {
         const list = byUser.get(side.userId) ?? []
         list.push({
           who,
+          self: side.self,
           direction: side.direction,
           other: side.other,
+          cents: row.amountCents,
+          currency: row.currency,
           amount,
           roomName: row.room.name,
+          roomNoun: roomKindNoun(parseRoomKind(row.room.kind)),
           code: row.room.code,
         })
         byUser.set(side.userId, list)
@@ -293,41 +345,122 @@ export async function notifyPayments(input: {
     const outgoing: Outgoing[] = []
     for (const [userId, lines] of byUser) {
       const first = lines[0]
-      if (lines.length === 1) {
-        const subject =
-          first.direction === "in"
-            ? `${first.other} paid you ${first.amount}`
-            : `${first.who} recorded your ${first.amount} to ${first.other}`
+      const balances = {
+        label: "See balances",
+        url: roomUrl(first.code, "/settle"),
+      }
+      const openRoom = { label: `Open ${first.roomName}`, url: roomUrl(first.code) }
+
+      if (lines.length === 1 && first.direction === "in") {
+        const byThird = first.who !== first.other
         outgoing.push({
           userId,
           draft: {
-            subject,
-            heading: subject,
-            lines: [`In ${first.roomName}.`],
-            cta: { label: "See balances", url: roomUrl(first.code, "/settle") },
+            subject: `${first.other} paid you ${first.amount}`,
+            preheader: `In ${first.roomName}. It's already counted in your balances.`,
+            greetingName: first.self,
+            intro: [
+              `${first.other} paid you ${first.amount} in ${first.roomName}.${byThird ? ` ${first.who} recorded it.` : ""} It's already counted in your balances.`,
+            ],
+            card: {
+              title: first.roomName,
+              titleMuted: first.roomNoun,
+              status: { label: "Received", tone: "green" },
+              figure: { kind: "amount", value: first.amount },
+              notes: [
+                "Paid to you",
+                ...(byThird ? [`Recorded by ${first.who}`] : []),
+              ],
+              foot: { label: "From", value: first.other },
+            },
+            cta: balances,
+            links: [openRoom],
           },
         })
         continue
       }
+
+      if (lines.length === 1) {
+        const byOther = first.who === first.other
+        const subject = byOther
+          ? `${first.other} marked your ${first.amount} as received`
+          : `${first.who} recorded your ${first.amount} to ${first.other}`
+        outgoing.push({
+          userId,
+          draft: {
+            subject,
+            preheader: `In ${first.roomName}. It's already counted in your balances.`,
+            greetingName: first.self,
+            intro: [
+              byOther
+                ? `${first.other} marked your ${first.amount} payment as received in ${first.roomName}.`
+                : `${first.who} recorded your ${first.amount} payment to ${first.other} in ${first.roomName}.`,
+              "If that doesn't look right, check the balances.",
+            ],
+            card: {
+              title: first.roomName,
+              titleMuted: first.roomNoun,
+              status: { label: "Paid", tone: "green" },
+              figure: { kind: "amount", value: first.amount },
+              notes: ["Your payment", `Recorded by ${first.who}`],
+              foot: { label: "To", value: first.other },
+            },
+            cta: balances,
+            links: [openRoom],
+          },
+        })
+        continue
+      }
+
       const rooms = new Set(lines.map((line) => line.code))
+      const currencies = new Set(lines.map((line) => line.currency))
+      const net = lines.reduce(
+        (sum, line) => sum + (line.direction === "in" ? line.cents : -line.cents),
+        0
+      )
+      const count = `${lines.length} payments`
+      const oneRoom = rooms.size === 1
       outgoing.push({
         userId,
         draft: {
           subject: `${first.who} recorded ${lines.length} payments with you`,
-          heading: `${first.who} recorded ${lines.length} payments with you`,
-          lines: [],
+          preheader: oneRoom
+            ? `${first.who} settled up in ${first.roomName}.`
+            : `Across ${rooms.size} rooms.`,
+          greetingName: first.self,
+          intro: [
+            oneRoom
+              ? `${first.who} settled up in ${first.roomName}. These payments with you are now recorded.`
+              : `${first.who} recorded ${count} with you across ${rooms.size} rooms.`,
+          ],
+          card: {
+            title: oneRoom ? first.roomName : "Split",
+            titleMuted: oneRoom ? first.roomNoun : `${rooms.size} rooms`,
+            status: { label: "Settled", tone: "green" },
+            ...(currencies.size === 1
+              ? {
+                  figure: {
+                    kind: "amount" as const,
+                    value: formatMoney(Math.abs(net), first.currency),
+                  },
+                  notes: [
+                    net > 0 ? "Net to you" : net < 0 ? "Net from you" : "All even",
+                    count,
+                  ],
+                }
+              : { figure: { kind: "text" as const, value: count } }),
+            foot: { label: "Recorded by", value: first.who },
+          },
+          rowsTitle: "Payments",
           rows: lines.map((line) => ({
             label:
               line.direction === "in"
                 ? `${line.other} paid you`
                 : `You paid ${line.other}`,
-            detail: line.roomName,
+            detail: oneRoom ? undefined : line.roomName,
             amount: line.amount,
           })),
-          cta:
-            rooms.size === 1
-              ? { label: "See balances", url: roomUrl(first.code, "/settle") }
-              : { label: "Open Split", url: appOrigin() },
+          cta: oneRoom ? balances : { label: "Open Split", url: appOrigin() },
         },
       })
     }
@@ -356,16 +489,28 @@ export async function notifyHouseOwner(input: {
     })
     if (!room) return
     const who = actorName(room.members, input.actorUserId)
-    const noun = roomKindNoun(parseRoomKind(room.kind))
+    const kind = parseRoomKind(room.kind)
+    const noun = roomKindNoun(kind)
+    const manage = `You can now manage people, recurring bills and settings for this ${noun}.`
     await sendToAccounts("houseOwner", [
       {
         userId: input.toUserId,
         draft: {
           subject: `You now own “${room.name}” on Split`,
-          heading: `${who} made you the owner of ${room.name}`,
-          lines: [
-            `You can now manage people, recurring bills and settings for this ${noun}.`,
-          ],
+          preheader: manage,
+          greetingName: room.members.find(
+            (member) => member.userId === input.toUserId
+          )?.name,
+          intro: [`${who} made you the owner of ${room.name}.`, manage],
+          card: {
+            title: roomKindLabel(kind),
+            status: { label: "Owner", tone: "purple" },
+            figure: { kind: "text", value: room.name },
+            notes: [
+              `${room.members.length} ${room.members.length === 1 ? "person" : "people"}`,
+            ],
+            foot: { label: "Handed over by", value: who },
+          },
           cta: { label: `Open ${room.name}`, url: roomUrl(room.code) },
         },
       },
