@@ -7,7 +7,8 @@ import { HouseGate } from "@/components/house/house-gate"
 import { RoomShell } from "@/components/room-shell"
 import { markInstallEligible } from "@/lib/pwa-install"
 import { RoomIdentityContext } from "@/lib/room-identity"
-import { roomKeys, roomQueryOptions } from "@/lib/room-query"
+import { roomQueryOptions } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import { canAddCharge } from "@/lib/house-permissions"
 import {
   claimHouseGuest,
@@ -33,9 +34,6 @@ export function HouseRoomLayout({
 
   const { data: room } = useQuery(roomQueryOptions(code))
 
-  const invalidateRoom = () =>
-    queryClient.invalidateQueries({ queryKey: roomKeys.room(code) })
-
   useEffect(() => {
     if (!room || !claimMemberId || claimAttempted) return
     if (room.house?.viewer.memberId) return
@@ -43,9 +41,9 @@ export function HouseRoomLayout({
     setPending(true)
     setError(null)
     void claimHousemate({ data: { code, memberId: claimMemberId } })
-      .then(async () => {
+      .then(async ({ room: next }) => {
         markInstallEligible()
-        await invalidateRoom()
+        await applyRoom(queryClient, next)
         await navigate({
           to: "/r/$code",
           params: { code },
@@ -63,9 +61,11 @@ export function HouseRoomLayout({
     setError(null)
     setPending(true)
     try {
-      await claimHousemate({ data: { code, memberId: id } })
+      const { room: next } = await claimHousemate({
+        data: { code, memberId: id },
+      })
       markInstallEligible()
-      await invalidateRoom()
+      await applyRoom(queryClient, next)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not claim")
     } finally {
@@ -77,9 +77,9 @@ export function HouseRoomLayout({
     setError(null)
     setPending(true)
     try {
-      await joinHouseAsHousemate({ data: { code } })
+      const { room: next } = await joinHouseAsHousemate({ data: { code } })
       markInstallEligible()
-      await invalidateRoom()
+      await applyRoom(queryClient, next)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join")
     } finally {
@@ -91,9 +91,9 @@ export function HouseRoomLayout({
     setError(null)
     setPending(true)
     try {
-      await joinHouseAsGuest({ data: { code } })
+      const { room: next } = await joinHouseAsGuest({ data: { code } })
       markInstallEligible()
-      await invalidateRoom()
+      await applyRoom(queryClient, next)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join")
     } finally {
@@ -105,9 +105,11 @@ export function HouseRoomLayout({
     setError(null)
     setPending(true)
     try {
-      await claimHouseGuest({ data: { code, memberId: id } })
+      const { room: next } = await claimHouseGuest({
+        data: { code, memberId: id },
+      })
       markInstallEligible()
-      await invalidateRoom()
+      await applyRoom(queryClient, next)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join")
     } finally {

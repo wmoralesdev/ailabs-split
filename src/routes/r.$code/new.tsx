@@ -57,7 +57,8 @@ import { parseRoomKind } from "@/lib/room-kind"
 import { useRoomIdentity } from "@/lib/room-identity"
 import { useRequireSignIn } from "@/lib/use-auth-user"
 import { CURRENCY_OPTIONS } from "@/lib/room-code"
-import { roomKeys, roomQueryOptions } from "@/lib/room-query"
+import { roomQueryOptions } from "@/lib/room-query"
+import { refreshRoom } from "@/lib/room-updates"
 import { redistributeAmounts } from "@/lib/amount-split"
 import {
   computeDinnerSplit,
@@ -453,7 +454,7 @@ function AddExpenseForm({
       return updateExpense({ data: input })
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: roomKeys.room(code) })
+      await refreshRoom(queryClient, code)
       toast.success("Expense updated")
       await navigate({ to: "/r/$code", params: { code } })
     },

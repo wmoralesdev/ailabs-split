@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { isEmail, normalizeEmail } from "@/lib/email-address"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom, refreshRoom } from "@/lib/room-updates"
 import { contactKeys, useContacts, useEmailInvites } from "@/lib/use-contacts"
 import { inviteRoomMembers } from "@/server/invites"
 import { addRoomMembers } from "@/server/rooms"
@@ -75,7 +75,9 @@ export function EmailInviteSection({
       switch (outcome?.status) {
         case "SENT":
           toast.success(
-            outcome.linked ? "Invite sent. It's on their Split now." : "Invite sent"
+            outcome.linked
+              ? "Invite sent. It's on their Split now."
+              : "Invite sent"
           )
           break
         case "ALREADY_INVITED":
@@ -86,13 +88,15 @@ export function EmailInviteSection({
           break
         case "SKIPPED":
         case "FAILED":
-          toast.error("Saved, but the email didn't go out. Share the link instead.")
+          toast.error(
+            "Saved, but the email didn't go out. Share the link instead."
+          )
           break
         default:
           break
       }
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: roomKeys.room(code) }),
+        refreshRoom(queryClient, code),
         queryClient.invalidateQueries({ queryKey: contactKeys.all }),
       ])
     },
@@ -133,7 +137,10 @@ export function EmailInviteSection({
       {people.length > 0 ? (
         <ul className="mt-2 flex flex-col">
           {people.map((member) => (
-            <li key={member.id} className="border-b border-border last:border-b-0">
+            <li
+              key={member.id}
+              className="border-b border-border last:border-b-0"
+            >
               <button
                 type="button"
                 className="flex min-h-11 w-full items-center gap-2 text-left text-[15px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -143,7 +150,11 @@ export function EmailInviteSection({
                 <span className="min-w-0 flex-1 truncate">{member.name}</span>
                 {member.invited ? (
                   <span className="inline-flex items-center gap-1 text-[13px] text-muted-foreground">
-                    <HugeiconsIcon icon={Mail01Icon} size={14} strokeWidth={2} />
+                    <HugeiconsIcon
+                      icon={Mail01Icon}
+                      size={14}
+                      strokeWidth={2}
+                    />
                     Invited
                   </span>
                 ) : (
@@ -158,7 +169,10 @@ export function EmailInviteSection({
                     send(member.id)
                   }}
                 >
-                  <Label htmlFor={`invite-email-${member.id}`} className="sr-only">
+                  <Label
+                    htmlFor={`invite-email-${member.id}`}
+                    className="sr-only"
+                  >
                     Email for {member.name}
                   </Label>
                   <div className="flex gap-2">
@@ -182,7 +196,11 @@ export function EmailInviteSection({
                       className="shrink-0 px-4"
                       disabled={!draft.trim() || mutation.isPending}
                     >
-                      <HugeiconsIcon icon={MailSend01Icon} size={16} strokeWidth={2} />
+                      <HugeiconsIcon
+                        icon={MailSend01Icon}
+                        size={16}
+                        strokeWidth={2}
+                      />
                       Send
                     </Button>
                   </div>
@@ -205,7 +223,11 @@ export function EmailInviteSection({
       ) : null}
       {linkedCount > 0 ? (
         <p className="mt-2 inline-flex items-center gap-1 text-[13px] text-muted-foreground">
-          <HugeiconsIcon icon={CheckmarkCircle02Icon} size={14} strokeWidth={2} />
+          <HugeiconsIcon
+            icon={CheckmarkCircle02Icon}
+            size={14}
+            strokeWidth={2}
+          />
           {linkedCount === 1 ? "1 person is" : `${linkedCount} people are`} on
           Split
         </p>
@@ -232,12 +254,12 @@ function NewPersonForm({
       addRoomMembers({
         data: { code, names: [person.name], invites: [person] },
       }),
-    onSuccess: async (_room, person) => {
+    onSuccess: async (room, person) => {
       toast.success(`${person.name} added and invited`)
       setName("")
       setEmail("")
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: roomKeys.room(code) }),
+        applyRoom(queryClient, room),
         queryClient.invalidateQueries({ queryKey: contactKeys.all }),
       ])
     },

@@ -14,7 +14,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { rememberRecentTrip } from "@/lib/recent-trips"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import { renameRoom } from "@/server/rooms"
 
 export function useRenameDinner(code: string) {
@@ -27,7 +27,7 @@ export function useRenameDinner(code: string) {
         name: room.name,
         kind: room.kind,
       })
-      await queryClient.invalidateQueries({ queryKey: roomKeys.room(code) })
+      await applyRoom(queryClient, room)
       toast.success("Bill renamed")
     },
     onError: (error) => {

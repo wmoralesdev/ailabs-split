@@ -32,7 +32,7 @@ import { isHouseCategory } from "@/lib/house-categories"
 import type { HouseCategory } from "@/lib/house-categories"
 import { defaultParticipants } from "@/lib/house-ledger"
 import { isMovedOutOn, localIsoDate, monthKey } from "@/lib/house-month"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import type { SplitMode } from "@/lib/schemas"
 import { equalSplitCents, partsSplitCents } from "@/lib/settle"
 import {
@@ -241,10 +241,8 @@ export function RecurringTemplateSheet({
         },
       })
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
+    onSuccess: async (next) => {
+      await applyRoom(queryClient, next)
       onOpenChange(false)
     },
     onError: (error) => {
@@ -265,10 +263,8 @@ export function RecurringTemplateSheet({
         },
       })
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
+    onSuccess: async (next) => {
+      await applyRoom(queryClient, next)
       onOpenChange(false)
     },
     onError: (error) => {

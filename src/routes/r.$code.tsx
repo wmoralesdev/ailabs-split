@@ -26,7 +26,8 @@ import {
 import { markInstallEligible } from "@/lib/pwa-install"
 import { useSignedInUserId } from "@/lib/use-auth-user"
 import { rememberRecentTrip } from "@/lib/recent-trips"
-import { roomKeys, roomQueryOptions } from "@/lib/room-query"
+import { roomQueryOptions } from "@/lib/room-query"
+import { applyRoom, refreshRoom } from "@/lib/room-updates"
 import { RoomIdentityContext } from "@/lib/room-identity"
 import { claimMemberById, joinRoom, releaseMySeat } from "@/server/rooms"
 import { acceptInvite } from "@/server/invites"
@@ -182,9 +183,6 @@ function SignedInRoom({ code }: { code: string }) {
     room?.members.find((member) => member.mine && member.id !== releasedSeat)
       ?.id ?? null
 
-  const invalidateRoom = () =>
-    queryClient.invalidateQueries({ queryKey: roomKeys.room(code) })
-
   function dismissCreatedSheet() {
     setShowCreatedSheet(false)
     void navigate({
@@ -232,7 +230,7 @@ function SignedInRoom({ code }: { code: string }) {
       .then(async (result) => {
         forgetInvite(result.code)
         setReleasedSeat(null)
-        await invalidateRoom()
+        await refreshRoom(queryClient, result.code)
       })
       .catch((err: unknown) => {
         toast.error(
@@ -257,7 +255,7 @@ function SignedInRoom({ code }: { code: string }) {
       await claimMemberById({ data: { code, memberId: id } })
       markInstallEligible()
       setReleasedSeat(null)
-      await invalidateRoom()
+      await refreshRoom(queryClient, code)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not claim member")
     } finally {
@@ -269,10 +267,10 @@ function SignedInRoom({ code }: { code: string }) {
     setError(null)
     setPending(true)
     try {
-      await joinRoom({ data: { code } })
+      const { room: next } = await joinRoom({ data: { code } })
       markInstallEligible()
       setReleasedSeat(null)
-      await invalidateRoom()
+      await applyRoom(queryClient, next)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join")
     } finally {
@@ -286,7 +284,7 @@ function SignedInRoom({ code }: { code: string }) {
     setError(null)
     setReleasedSeat(memberId)
     void releaseMySeat({ data: { code, memberId } }).then(() =>
-      invalidateRoom()
+      refreshRoom(queryClient, code)
     )
   }
 

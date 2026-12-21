@@ -53,7 +53,7 @@ import {
 import { extraChargeNote, matchVariableDue } from "@/lib/house-receipt-ocr"
 import type { HouseScanDraft, HouseScanKind } from "@/lib/house-receipt-ocr"
 import { useOnlineStatus } from "@/lib/online-status"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import type { SplitMode } from "@/lib/schemas"
 import { equalSplitCents, formatMoney, partsSplitCents } from "@/lib/settle"
 import { useRequireSignIn } from "@/lib/use-auth-user"
@@ -346,10 +346,8 @@ export function HouseChargeForm({
       }
       return addHouseCharge({ data: { ...payload, receipt } })
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
+    onSuccess: async (next) => {
+      await applyRoom(queryClient, next)
       await navigate({ to: "/r/$code", params: { code: room.code } })
     },
     onError: (error) => {

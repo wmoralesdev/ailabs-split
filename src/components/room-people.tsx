@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label"
 import { parsePeopleDraft } from "@/lib/people-draft"
 import type { PersonInvite } from "@/lib/people-draft"
 import { rememberRecentTrip } from "@/lib/recent-trips"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import { parseRoomKind } from "@/lib/room-kind"
 import { useEmailInvites } from "@/lib/use-contacts"
 import {
@@ -82,9 +82,7 @@ export function TripTitle({
       renameRoom({ data: { code: room.code, name } }),
     onSuccess: async (next) => {
       rememberRecentTrip({ code: next.code, name: next.name, kind: next.kind })
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
+      await applyRoom(queryClient, next)
       toast.success("Trip renamed")
     },
     onError: (error) => {
@@ -165,9 +163,6 @@ export function RoomPeople({
     room.members.find((member) => member.id === payMemberId) ?? null
   const emailInvites = useEmailInvites()
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: roomKeys.room(room.code) })
-
   const addMutation = useMutation({
     mutationFn: (input: { names: string[]; invites: PersonInvite[] }) =>
       addRoomMembers({
@@ -177,7 +172,7 @@ export function RoomPeople({
           invites: emailInvites ? input.invites : [],
         },
       }),
-    onSuccess: invalidate,
+    onSuccess: (next) => applyRoom(queryClient, next),
     onError: (error) => {
       toast.error(
         error instanceof Error ? error.message : "Could not add people"
@@ -197,9 +192,9 @@ export function RoomPeople({
         },
       })
     },
-    onSuccess: async () => {
+    onSuccess: async (next) => {
       setEditingId(null)
-      await invalidate()
+      await applyRoom(queryClient, next)
     },
     onError: (error) => {
       toast.error(
@@ -210,14 +205,14 @@ export function RoomPeople({
 
   const removeMutation = useMutation({
     mutationFn: async (target: { memberId: string; name: string }) => {
-      await removeRoomMember({
+      const next = await removeRoomMember({
         data: { code: room.code, memberId: target.memberId },
       })
-      return target
+      return { target, next }
     },
-    onSuccess: async (target) => {
+    onSuccess: async ({ target, next }) => {
       setEditingId(null)
-      await invalidate()
+      await applyRoom(queryClient, next)
       toast.success(`${target.name} removed`)
     },
     onError: (error) => {

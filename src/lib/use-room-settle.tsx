@@ -8,7 +8,7 @@ import { PayProfileSheet } from "@/components/pay-profile-sheet"
 import { transferKey } from "@/components/transfer-card"
 import { roomTransfers } from "@/lib/dinner-settle-all"
 import { shareRoomLink } from "@/lib/invite-link"
-import { roomKeys } from "@/lib/room-query"
+import { refreshRoom } from "@/lib/room-updates"
 import { formatMoney, formatTransferSentence } from "@/lib/settle"
 import type { Transfer } from "@/lib/settle"
 import type {
@@ -35,8 +35,7 @@ export function useRoomSettle(room: RoomDto, memberId: string) {
   const [viewing, setViewing] = useState<SettlementDto | null>(null)
   const [payMemberId, setPayMemberId] = useState<string | null>(null)
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: roomKeys.room(room.code) })
+  const invalidate = () => refreshRoom(queryClient, room.code)
 
   const deleteMutation = useMutation({
     mutationFn: (input: DeleteSettlementInput) =>
