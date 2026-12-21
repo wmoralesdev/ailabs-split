@@ -21,6 +21,8 @@ import {
 } from "@/server/invites.server"
 import { notifyNewExpense, notifyPayments } from "@/server/notifications.server"
 import { assertHostDinnerEdit } from "@/lib/dinner-bill"
+import { dinnerSettleLine } from "@/lib/dinner-settle-all"
+import type { DinnerSettleLine } from "@/lib/dinner-settle-all"
 import {
   computeDinnerSplit,
   emptyCheckPayload,
@@ -324,6 +326,12 @@ function limitWrites(action: string) {
   })
 }
 
+function namesByMemberId(
+  members: Array<{ id: string; name: string }>
+): Map<string, string> {
+  return new Map(members.map((member) => [member.id, member.name]))
+}
+
 function expenseToDto(
   expense: {
     id: string
@@ -334,7 +342,6 @@ function expenseToDto(
     splitMode: string
     isPersonal: boolean
     paidById: string
-    paidBy: { name: string }
     createdAt: Date
     periodMonth?: string | null
     paidOn?: Date | null
@@ -344,15 +351,16 @@ function expenseToDto(
       memberId: string
       amountCents: number
       weight: number | null
-      member: { name: string }
     }>
   },
   roomCurrency: string,
-  viewerMemberId?: string | null
+  viewerMemberId: string | null | undefined,
+  names: ReadonlyMap<string, string>
 ): ExpenseDto {
   const redacted =
     expense.isPersonal &&
     (viewerMemberId == null || expense.paidById !== viewerMemberId)
+  const paidByName = names.get(expense.paidById) ?? ""
 
   return {
     id: expense.id,
@@ -364,7 +372,7 @@ function expenseToDto(
     isPersonal: expense.isPersonal,
     redacted,
     paidById: expense.paidById,
-    paidByName: expense.paidBy.name,
+    paidByName,
     createdAt: expense.createdAt.toISOString(),
     periodMonth: expense.periodMonth ?? null,
     paidOn: expense.paidOn ? isoDateFromUtc(expense.paidOn) : null,
@@ -374,14 +382,14 @@ function expenseToDto(
       ? [
           {
             memberId: expense.paidById,
-            memberName: expense.paidBy.name,
+            memberName: paidByName,
             amountCents: expense.amountCents,
             weight: null,
           },
         ]
       : expense.shares.map((share) => ({
           memberId: share.memberId,
-          memberName: share.member.name,
+          memberName: names.get(share.memberId) ?? "",
           amountCents: share.amountCents,
           weight: share.weight ?? null,
         })),
@@ -417,24 +425,25 @@ export function checkToDto(check: {
   }
 }
 
-function settlementToDto(settlement: {
-  id: string
-  fromMemberId: string
-  fromMember: { name: string }
-  toMemberId: string
-  toMember: { name: string }
-  amountCents: number
-  currency: string
-  createdAt: Date
-  proofMimeType?: string | null
-  createdByMemberId?: string | null
-}): SettlementDto {
+function settlementToDto(
+  settlement: {
+    id: string
+    fromMemberId: string
+    toMemberId: string
+    amountCents: number
+    currency: string
+    createdAt: Date
+    proofMimeType?: string | null
+    createdByMemberId?: string | null
+  },
+  names: ReadonlyMap<string, string>
+): SettlementDto {
   return {
     id: settlement.id,
     fromMemberId: settlement.fromMemberId,
-    fromMemberName: settlement.fromMember.name,
+    fromMemberName: names.get(settlement.fromMemberId) ?? "",
     toMemberId: settlement.toMemberId,
-    toMemberName: settlement.toMember.name,
+    toMemberName: names.get(settlement.toMemberId) ?? "",
     amountCents: settlement.amountCents,
     currency: settlement.currency,
     createdAt: settlement.createdAt.toISOString(),
@@ -443,102 +452,222 @@ function settlementToDto(settlement: {
   }
 }
 
-async function loadRoomByCode(
-  code: string,
-  viewerMemberId?: string | null
-): Promise<RoomDto | null> {
-  const room = await prisma.room.findUnique({
-    where: { code },
+/** Shared by loadRoomByCode and listMySettleLines. Never selects receiptBytes or proofBytes. */
+const roomDetailSelect = {
+  id: true,
+  code: true,
+  name: true,
+  kind: true,
+  ownerUserId: true,
+  currency: true,
+  currencies: true,
+  fxRates: true,
+  fxAdjustmentBps: true,
+  fxCalibrationSamples: true,
+  createdAt: true,
+  members: {
+    orderBy: { name: "asc" as const },
     include: {
-      members: {
-        orderBy: { name: "asc" },
-        include: {
-          // Only an email that actually went out counts as "Invited".
-          invites: {
-            where: { status: { in: ["SENT", "ACCEPTED"] } },
-            select: { id: true },
-            take: 1,
-          },
-        },
+      // Only an email that actually went out counts as "Invited".
+      invites: {
+        where: { status: { in: ["SENT", "ACCEPTED"] } },
+        select: { id: true },
+        take: 1,
       },
-      expenses: {
-        orderBy: [{ sortIndex: "asc" }, { createdAt: "desc" }],
+    },
+  },
+  expenses: {
+    orderBy: [{ sortIndex: "asc" as const }, { createdAt: "desc" as const }],
+    select: {
+      id: true,
+      title: true,
+      amountCents: true,
+      category: true,
+      currency: true,
+      splitMode: true,
+      isPersonal: true,
+      paidById: true,
+      createdAt: true,
+      periodMonth: true,
+      paidOn: true,
+      createdByMemberId: true,
+      receiptMimeType: true,
+      shares: {
         select: {
-          id: true,
-          title: true,
+          memberId: true,
           amountCents: true,
-          category: true,
-          currency: true,
-          splitMode: true,
-          isPersonal: true,
-          paidById: true,
-          createdAt: true,
-          periodMonth: true,
-          paidOn: true,
-          createdByMemberId: true,
-          receiptMimeType: true,
-          paidBy: true,
-          shares: { include: { member: true } },
-        },
-      },
-      settlements: {
-        orderBy: { createdAt: "desc" },
-        select: {
-          id: true,
-          fromMemberId: true,
-          toMemberId: true,
-          amountCents: true,
-          currency: true,
-          createdAt: true,
-          proofMimeType: true,
-          createdByMemberId: true,
-          fromMember: { select: { name: true } },
-          toMember: { select: { name: true } },
-        },
-      },
-      checks: {
-        orderBy: { createdAt: "desc" },
-        include: { paidBy: true },
-      },
-      templates: {
-        include: {
-          shares: true,
-          occurrences: true,
+          weight: true,
         },
       },
     },
+  },
+  settlements: {
+    orderBy: { createdAt: "desc" as const },
+    select: {
+      id: true,
+      fromMemberId: true,
+      toMemberId: true,
+      amountCents: true,
+      currency: true,
+      createdAt: true,
+      proofMimeType: true,
+      createdByMemberId: true,
+    },
+  },
+  checks: {
+    orderBy: { createdAt: "desc" as const },
+    select: {
+      id: true,
+      merchant: true,
+      currency: true,
+      paidById: true,
+      status: true,
+      isPrecuenta: true,
+      expenseId: true,
+      payload: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  },
+  templates: {
+    include: {
+      shares: true,
+      occurrences: true,
+    },
+  },
+}
+
+const payProfileSelect = {
+  userId: true,
+  account: true,
+  label: true,
+  accountType: true,
+} as const
+
+type PayProfileRow = {
+  userId: string
+  account: string
+  label: string | null
+  accountType: string | null
+}
+
+async function loadPayProfiles(
+  userIds: Iterable<string | null | undefined>
+): Promise<Map<string, PayProfileRow>> {
+  const ids = [
+    ...new Set(
+      [...userIds].filter((id): id is string => typeof id === "string")
+    ),
+  ]
+  if (ids.length === 0) return new Map()
+  const rows = await prisma.payProfile.findMany({
+    where: { userId: { in: ids } },
+    select: payProfileSelect,
   })
+  return new Map(rows.map((row) => [row.userId, row]))
+}
 
-  if (!room) return null
-
-  const viewerUserId = await getAuthUserId()
+function roomRowToDto(
+  room: {
+    id: string
+    code: string
+    name: string
+    kind: string
+    ownerUserId: string | null
+    currency: string
+    currencies: string[]
+    fxRates: unknown
+    fxAdjustmentBps: number
+    fxCalibrationSamples: unknown
+    createdAt: Date
+    members: Array<{
+      id: string
+      name: string
+      userId: string | null
+      isGuest: boolean
+      joinedOn: Date | null
+      leftOn: Date | null
+      payAccount: string | null
+      payLabel: string | null
+      payAccountType: string | null
+      invites: Array<{ id: string }>
+    }>
+    expenses: Array<{
+      id: string
+      title: string
+      amountCents: number
+      category: string | null
+      currency: string | null
+      splitMode: string
+      isPersonal: boolean
+      paidById: string
+      createdAt: Date
+      periodMonth: string | null
+      paidOn: Date | null
+      createdByMemberId: string | null
+      receiptMimeType: string | null
+      shares: Array<{
+        memberId: string
+        amountCents: number
+        weight: number | null
+      }>
+    }>
+    settlements: Array<{
+      id: string
+      fromMemberId: string
+      toMemberId: string
+      amountCents: number
+      currency: string
+      createdAt: Date
+      proofMimeType: string | null
+      createdByMemberId: string | null
+    }>
+    checks: Array<{
+      id: string
+      merchant: string
+      currency: string
+      paidById: string
+      status: string
+      isPrecuenta: boolean
+      expenseId: string | null
+      payload: unknown
+      createdAt: Date
+      updatedAt: Date
+    }>
+    templates: Array<{
+      id: string
+      title: string
+      category: string
+      kind: string
+      amountCents: number | null
+      dueDay: number
+      paidById: string
+      splitMode: string
+      startMonth: string
+      archivedAt: Date | null
+      createdByMemberId: string | null
+      shares: Array<{
+        memberId: string
+        weight: number | null
+        amountCents: number | null
+      }>
+      occurrences: Array<{
+        templateId: string
+        periodMonth: string
+        status: string
+        expenseId: string | null
+      }>
+    }>
+  },
+  viewerUserId: string | null,
+  profileByUser: ReadonlyMap<string, PayProfileRow>
+): RoomDto {
+  const names = namesByMemberId(room.members)
   const access = viewerAccess(room, viewerUserId)
-  // Trips and bills: whose personal expenses show comes from the account,
-  // never from an id the browser sends.
   const viewerSeatId =
-    parseRoomKind(room.kind) === "HOUSEHOLD"
-      ? viewerMemberId
-      : (room.members.find(
-          (member) => viewerUserId && member.userId === viewerUserId
-        )?.id ?? null)
-  const seatUserIds = room.members.flatMap((member) =>
-    member.userId ? [member.userId] : []
-  )
-  const payProfiles =
-    seatUserIds.length === 0
-      ? []
-      : await prisma.payProfile.findMany({
-          where: { userId: { in: seatUserIds } },
-          select: {
-            userId: true,
-            account: true,
-            label: true,
-            accountType: true,
-          },
-        })
-  const profileByUser = new Map(
-    payProfiles.map((profile) => [profile.userId, profile])
-  )
+    room.members.find(
+      (member) => viewerUserId && member.userId === viewerUserId
+    )?.id ?? null
   const currencies =
     room.currencies.length > 0
       ? Array.from(new Set([room.currency, ...room.currencies]))
@@ -554,7 +683,6 @@ async function loadRoomByCode(
             template.occurrences.map(mapRecurringOccurrence)
           ),
           authUserId: viewerUserId,
-          viewerMemberId,
         })
       : undefined
 
@@ -584,12 +712,33 @@ async function loadRoomByCode(
     // Include others' personal expenses (redacted) so bank FX calibration can
     // use them; home/settle UIs hide redacted rows from the main lists.
     expenses: room.expenses.map((expense) =>
-      expenseToDto(expense, room.currency, viewerSeatId)
+      expenseToDto(expense, room.currency, viewerSeatId, names)
     ),
-    settlements: room.settlements.map(settlementToDto),
-    checks: room.checks.map(checkToDto),
+    settlements: room.settlements.map((settlement) =>
+      settlementToDto(settlement, names)
+    ),
+    checks: room.checks.map((check) =>
+      checkToDto({
+        ...check,
+        paidBy: { name: names.get(check.paidById) ?? "" },
+      })
+    ),
     ...(house ? { house } : {}),
   }
+}
+
+async function loadRoomByCode(code: string): Promise<RoomDto | null> {
+  const room = await prisma.room.findUnique({
+    where: { code },
+    select: roomDetailSelect,
+  })
+  if (!room) return null
+
+  const viewerUserId = await getAuthUserId()
+  const profileByUser = await loadPayProfiles(
+    room.members.map((member) => member.userId)
+  )
+  return roomRowToDto(room, viewerUserId, profileByUser)
 }
 
 /** The account's name first, then everyone else once, none sharing it. */
@@ -807,7 +956,7 @@ export const createBill = createServerFn({ method: "POST" })
           added: created.seats,
           invites: data.invites,
         })
-        const loaded = await loadRoomByCode(code, created.creatorMemberId)
+        const loaded = await loadRoomByCode(code)
         if (!loaded) throw new Error("Failed to load bill")
         return { room: loaded, creatorMemberId: created.creatorMemberId }
       } catch (error) {
@@ -826,7 +975,7 @@ export const getRoomByCode = createServerFn({ method: "GET" })
   .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(getRoomByCodeSchema, data))
   .handler(async ({ data }): Promise<RoomDto | null> => {
-    return await loadRoomByCode(data.code, data.viewerMemberId)
+    return await loadRoomByCode(data.code)
   })
 
 /**
@@ -1196,8 +1345,7 @@ export const addExpense = createServerFn({ method: "POST" })
           },
         },
         include: {
-          paidBy: true,
-          shares: { include: { member: true } },
+          shares: true,
         },
       })
       if (data.itemized) {
@@ -1217,7 +1365,12 @@ export const addExpense = createServerFn({ method: "POST" })
       expenseId: expense.id,
       actorUserId: await getAuthUserId(),
     })
-    return expenseToDto(expense, room.currency, data.paidById)
+    return expenseToDto(
+      expense,
+      room.currency,
+      data.paidById,
+      namesByMemberId(room.members)
+    )
   })
 
 export const updateExpense = createServerFn({ method: "POST" })
@@ -1285,8 +1438,7 @@ export const updateExpense = createServerFn({ method: "POST" })
           },
         },
         include: {
-          paidBy: true,
-          shares: { include: { member: true } },
+          shares: true,
         },
       })
       await syncItemizedCheck(tx, {
@@ -1300,7 +1452,12 @@ export const updateExpense = createServerFn({ method: "POST" })
       return updated
     })
 
-    return expenseToDto(expense, room.currency, data.paidById)
+    return expenseToDto(
+      expense,
+      room.currency,
+      data.paidById,
+      namesByMemberId(room.members)
+    )
   })
 
 export const deleteExpense = createServerFn({ method: "POST" })
@@ -1429,17 +1586,13 @@ export const recordSettlement = createServerFn({ method: "POST" })
         currency,
         ...proof,
       },
-      include: {
-        fromMember: true,
-        toMember: true,
-      },
     })
 
     await notifyPayments({
       settlementIds: [settlement.id],
       actorUserId: await getAuthUserId(),
     })
-    return settlementToDto(settlement)
+    return settlementToDto(settlement, namesByMemberId(room.members))
   })
 
 export const recordSettlements = createServerFn({ method: "POST" })
@@ -1500,12 +1653,11 @@ export const recordSettlements = createServerFn({ method: "POST" })
             currency,
             ...copiedProof,
           },
-          include: {
-            fromMember: true,
-            toMember: true,
-          },
         })
-        created.push({ ...settlementToDto(settlement), code: room.code })
+        created.push({
+          ...settlementToDto(settlement, namesByMemberId(room.members)),
+          code: room.code,
+        })
       }
       return created
     })
@@ -1640,10 +1792,6 @@ export const listMyRooms = createServerFn({ method: "GET" })
   .handler(async (): Promise<OwnedRoomDto[]> => {
     const userId = await getAuthUserId()
     if (!userId) return []
-    // Seats invited with this account's email become theirs on first Home load.
-    await linkPendingSeatsForUser(userId).catch((error: unknown) => {
-      console.error("[invites] link pending seats failed", error)
-    })
     const rooms = await prisma.room.findMany({
       where: {
         AND: [
@@ -1731,6 +1879,45 @@ export const listMyRooms = createServerFn({ method: "GET" })
         ),
       }
     })
+  })
+
+export const linkMySeats = createServerFn({ method: "POST" })
+  .middleware([signedIn])
+  .handler(async ({ context }): Promise<{ linked: number }> => {
+    const linked = await linkPendingSeatsForUser(context.userId)
+    return { linked }
+  })
+
+export const listMySettleLines = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async ({ context }): Promise<DinnerSettleLine[]> => {
+    const userId = context.userId
+    const rooms = await prisma.room.findMany({
+      where: {
+        AND: [
+          { members: { some: { userId } } },
+          { hides: { none: { userId } } },
+          { kind: { in: ["TRIP", "DINNER"] } },
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+      take: 40,
+      select: roomDetailSelect,
+    })
+    const profileByUser = await loadPayProfiles(
+      rooms.flatMap((room) => room.members.map((member) => member.userId))
+    )
+    const lines: DinnerSettleLine[] = []
+    for (const room of rooms) {
+      const seat = room.members.find((member) => member.userId === userId)
+      if (!seat) continue
+      const line = dinnerSettleLine(
+        roomRowToDto(room, userId, profileByUser),
+        seat.id
+      )
+      if (line) lines.push(line)
+    }
+    return lines
   })
 
 export const listHiddenRoomCodes = createServerFn({ method: "GET" })

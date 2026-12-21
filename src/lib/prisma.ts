@@ -9,7 +9,7 @@ const globalForPrisma = globalThis as typeof globalThis & {
 }
 
 /**
- * Keep the pool tiny for serverless (Vercel) + Neon.
+ * Keep the pool small for serverless (Vercel) + Neon (reached through the pooler).
  * Many concurrent Pool instances exhaust Neon connection limits and cost.
  */
 function createPool(connectionString: string): Pool {
@@ -21,8 +21,8 @@ function createPool(connectionString: string): Pool {
 
   return new Pool({
     connectionString,
-    // 1 connection per warm isolate is enough for thin CRUD.
-    max: Number.parseInt(process.env.PG_POOL_MAX ?? "1", 10) || 1,
+    // A room join plus pay profiles; override with PG_POOL_MAX.
+    max: Number.parseInt(process.env.PG_POOL_MAX ?? "3", 10) || 3,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 10_000,
     allowExitOnIdle: true,

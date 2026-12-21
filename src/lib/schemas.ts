@@ -322,6 +322,7 @@ export const claimMemberSchema = z.object({
 
 export const getRoomByCodeSchema = z.object({
   code: roomCodeSchema,
+  /** Ignored: the viewer's seat is the signed-in account. Kept so old clients still typecheck. */
   viewerMemberId: z.string().min(1).optional(),
 })
 
