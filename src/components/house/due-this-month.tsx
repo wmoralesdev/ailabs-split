@@ -149,10 +149,13 @@ export function DueThisMonth({ room }: { room: RoomDto }) {
             .filter(Boolean)
             .join(" · ")
           return (
-            <li key={dueKey(item)} className="group-row min-h-14">
+            <li
+              key={dueKey(item)}
+              className="group-row min-h-14 transition-colors has-[.due-open:active]:bg-muted has-[.due-open:focus-visible]:bg-muted pointer-fine:has-[.due-open:hover]:bg-muted"
+            >
               <button
                 type="button"
-                className="row-hit min-w-0 flex-1 text-left"
+                className="due-open -my-2.5 -ml-4 min-w-0 flex-1 self-stretch py-2.5 pl-4 text-left outline-none"
                 onClick={() => setOpenKey(dueKey(item))}
               >
                 <span className="block truncate text-[15px] font-medium">
