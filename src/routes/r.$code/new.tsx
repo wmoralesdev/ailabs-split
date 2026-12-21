@@ -96,12 +96,6 @@ export const Route = createFileRoute("/r/$code/new")({
         ? search.month
         : undefined,
   }),
-  loader: async ({ params, context }) => {
-    const room = await context.queryClient.ensureQueryData(
-      roomQueryOptions(params.code)
-    )
-    if (!room) throw new Error("Trip not found")
-  },
   component: AddExpensePage,
 })
 
@@ -167,7 +161,7 @@ function AddExpensePage() {
   const { edit, template, month } = Route.useSearch()
   const navigate = useNavigate()
   const { memberId } = useRoomIdentity()
-  const { data: room, isPending } = useQuery(roomQueryOptions(code, memberId))
+  const { data: room, isPending } = useQuery(roomQueryOptions(code))
 
   if (!room) {
     return isPending ? <AddExpenseSkeleton /> : null

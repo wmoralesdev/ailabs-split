@@ -91,9 +91,7 @@ export function ToSettleCard({
   }, [refreshCandidates, revision])
 
   const queries = useQueries({
-    queries: candidates.map(({ code, memberId }) =>
-      roomQueryOptions(code, memberId)
-    ),
+    queries: candidates.map(({ code }) => roomQueryOptions(code)),
   })
 
   const lines = useMemo(() => {

@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
 
-import { writeRoomCache } from "@/lib/room-cache"
 import { roomKeys } from "@/lib/room-query"
 import { equalSplitCents, partsSplitCents } from "@/lib/settle"
 import type { CheckPayloadInput, SplitMode } from "@/lib/schemas"
@@ -27,7 +26,7 @@ export type AddExpenseMutationVars = {
 type OptimisticContext = {
   clientId: string
   code: string
-  previousByKey: Array<[readonly unknown[], RoomDto | undefined]>
+  previous: RoomDto | undefined
 }
 
 function memberName(room: RoomDto, memberId: string): string {
@@ -111,59 +110,16 @@ export function buildOptimisticExpense(
   }
 }
 
-function patchRoomCaches(
+function patchRoom(
   queryClient: QueryClient,
   code: string,
-  vars: AddExpenseMutationVars,
   updater: (room: RoomDto) => RoomDto
-): Array<[readonly unknown[], RoomDto | undefined]> {
-  const previousByKey: Array<[readonly unknown[], RoomDto | undefined]> = []
-  const entries = queryClient.getQueriesData<RoomDto>({
-    queryKey: roomKeys.room(code),
-  })
-
-  for (const [queryKey, data] of entries) {
-    previousByKey.push([queryKey, data])
-    if (!data) continue
-
-    const viewer = queryKey[2]
-    if (
-      vars.isPersonal &&
-      typeof viewer === "string" &&
-      viewer !== "anon" &&
-      viewer !== vars.paidById
-    ) {
-      continue
-    }
-
-    const next = updater(data)
-    queryClient.setQueryData(queryKey, next)
-    writeRoomCache(
-      code,
-      viewer === "anon" || typeof viewer !== "string" ? null : viewer,
-      next
-    )
-  }
-
-  return previousByKey
-}
-
-function restoreRoomCaches(
-  queryClient: QueryClient,
-  code: string,
-  previousByKey: Array<[readonly unknown[], RoomDto | undefined]>
-) {
-  for (const [queryKey, data] of previousByKey) {
-    queryClient.setQueryData(queryKey, data)
-    const viewer = queryKey[2]
-    if (data) {
-      writeRoomCache(
-        code,
-        viewer === "anon" || typeof viewer !== "string" ? null : viewer,
-        data
-      )
-    }
-  }
+): RoomDto | undefined {
+  const queryKey = roomKeys.room(code)
+  const previous = queryClient.getQueryData<RoomDto>(queryKey)
+  if (!previous) return previous
+  queryClient.setQueryData(queryKey, updater(previous))
+  return previous
 }
 
 /** Register defaults so paused mutations can resume after reload. */
@@ -179,36 +135,27 @@ export function registerAddExpenseMutationDefaults(
     retry: 3,
     networkMode: "online",
     onMutate: async (vars): Promise<OptimisticContext> => {
-      await queryClient.cancelQueries({ queryKey: roomKeys.room(vars.code) })
+      const queryKey = roomKeys.room(vars.code)
+      await queryClient.cancelQueries({ queryKey })
 
-      const roomEntry = queryClient
-        .getQueriesData<RoomDto>({ queryKey: roomKeys.room(vars.code) })
-        .find(([, data]) => Boolean(data))
-      const room = roomEntry?.[1]
+      const room = queryClient.getQueryData<RoomDto>(queryKey)
       if (!room) {
-        return { clientId: vars.clientId, code: vars.code, previousByKey: [] }
+        return { clientId: vars.clientId, code: vars.code, previous: undefined }
       }
 
       const optimistic = buildOptimisticExpense(room, vars)
-      const previousByKey = patchRoomCaches(
-        queryClient,
-        vars.code,
-        vars,
-        (current) => ({
-          ...current,
-          expenses: [
-            optimistic,
-            ...current.expenses.filter(
-              (expense) => expense.id !== vars.clientId
-            ),
-          ],
-        })
-      )
+      queryClient.setQueryData(queryKey, {
+        ...room,
+        expenses: [
+          optimistic,
+          ...room.expenses.filter((expense) => expense.id !== vars.clientId),
+        ],
+      })
 
-      return { clientId: vars.clientId, code: vars.code, previousByKey }
+      return { clientId: vars.clientId, code: vars.code, previous: room }
     },
     onSuccess: async (result, vars) => {
-      patchRoomCaches(queryClient, vars.code, vars, (current) => ({
+      patchRoom(queryClient, vars.code, (current) => ({
         ...current,
         expenses: [
           result,
@@ -223,12 +170,12 @@ export function registerAddExpenseMutationDefaults(
       })
     },
     onError: (_error, vars, onMutateResult) => {
-      const previousByKey = onMutateResult?.previousByKey
-      if (previousByKey && previousByKey.length > 0) {
-        restoreRoomCaches(queryClient, vars.code, previousByKey)
+      const previous = onMutateResult?.previous
+      if (previous) {
+        queryClient.setQueryData(roomKeys.room(vars.code), previous)
         return
       }
-      patchRoomCaches(queryClient, vars.code, vars, (current) => ({
+      patchRoom(queryClient, vars.code, (current) => ({
         ...current,
         expenses: current.expenses.filter(
           (expense) => expense.id !== vars.clientId

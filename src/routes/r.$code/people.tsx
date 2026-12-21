@@ -1,4 +1,4 @@
-import { Link, createFileRoute, getRouteApi } from "@tanstack/react-router"
+import { createFileRoute, getRouteApi } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 
 import { HousePeople } from "@/components/house/house-people"
@@ -16,29 +16,7 @@ import type { RoomDto } from "@/server/rooms"
 const roomRoute = getRouteApi("/r/$code")
 
 export const Route = createFileRoute("/r/$code/people")({
-  loader: async ({ params, context }) => {
-    const room = await context.queryClient.ensureQueryData(
-      roomQueryOptions(params.code)
-    )
-    if (!room) throw new Error("Room not found")
-    return { room }
-  },
   component: PeoplePage,
-  errorComponent: ({ error }) => (
-    <main className="page-gutter mx-auto flex min-h-dvh max-w-content flex-col justify-center">
-      <h1 className="font-display text-3xl font-semibold">Room not found</h1>
-      <p className="mt-2 text-muted-foreground">
-        {error instanceof Error ? error.message : "Could not load this room"}
-      </p>
-      <Link
-        to="/"
-        search={{ stay: true }}
-        className="mt-6 text-primary underline"
-      >
-        Back to Split
-      </Link>
-    </main>
-  ),
 })
 
 function PeoplePage() {
@@ -49,7 +27,7 @@ function PeoplePage() {
     data: room,
     isPending,
     refetch,
-  } = useQuery(roomQueryOptions(code, memberId))
+  } = useQuery(roomQueryOptions(code))
 
   if (!room) {
     return isPending ? (

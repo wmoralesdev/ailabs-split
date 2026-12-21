@@ -17,6 +17,7 @@ import { AppPage, AppShell } from "@/components/app-shell"
 import { useTheme } from "@/components/theme-provider"
 import type { Theme } from "@/components/theme-provider"
 import { clerkUiEnabled } from "@/lib/clerk-ui"
+import { clearPersistedQueryClient } from "@/lib/query-persist"
 import { cn } from "@/lib/utils"
 import { fetchSignedInDisplayName } from "@/server/auth"
 
@@ -188,6 +189,7 @@ function SignOutButton() {
       disabled={pending}
       onClick={() => {
         setPending(true)
+        clearPersistedQueryClient()
         void clerk.signOut({ redirectUrl: "/" })
       }}
       className="split-cta-tinted mt-8 w-full text-destructive"

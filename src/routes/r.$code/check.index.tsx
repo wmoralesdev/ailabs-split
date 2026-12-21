@@ -15,7 +15,7 @@ export const Route = createFileRoute("/r/$code/check/")({
 function NewCheckPage() {
   const { code } = Route.useParams()
   const { memberId } = useRoomIdentity()
-  const { data: room, isPending } = useQuery(roomQueryOptions(code, memberId))
+  const { data: room, isPending } = useQuery(roomQueryOptions(code))
 
   if (!room) {
     return isPending ? (
