@@ -17,7 +17,7 @@ import {
   unassignItemsForMember,
 } from "@/lib/dinner-split"
 import type { LineItem } from "@/lib/dinner-split"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import {
   addRoomMembers,
   removeRoomMember,
@@ -114,11 +114,7 @@ export function BillPeople({
           invites: emailInvites ? input.invites : [],
         },
       }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
-    },
+    onSuccess: (next) => applyRoom(queryClient, next),
     onError: (error) => {
       toast.error(
         error instanceof Error ? error.message : "Could not add people"
@@ -133,11 +129,9 @@ export function BillPeople({
         data: { code: room.code, memberId: editingId, name },
       })
     },
-    onSuccess: async () => {
+    onSuccess: async (next) => {
       setEditingId(null)
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
+      await applyRoom(queryClient, next)
     },
     onError: (error) => {
       toast.error(
@@ -153,18 +147,16 @@ export function BillPeople({
       items: LineItem[]
     }) => {
       onItemsChange(unassignItemsForMember(snapshot.items, snapshot.memberId))
-      await removeRoomMember({
+      const next = await removeRoomMember({
         data: { code: room.code, memberId: snapshot.memberId },
       })
-      return snapshot
+      return { snapshot, next }
     },
     onMutate: () => {
       setEditingId(null)
     },
-    onSuccess: async (snapshot) => {
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
+    onSuccess: async ({ snapshot, next }) => {
+      await applyRoom(queryClient, next)
       toast.success(`${snapshot.name} removed`, {
         duration: 5000,
         action: {
@@ -196,13 +188,7 @@ export function BillPeople({
         (entry) => entry.name.toLowerCase() === snapshot.name.toLowerCase()
       )
       if (!created) throw new Error("Could not undo")
-      queryClient.setQueriesData(
-        { queryKey: roomKeys.room(room.code) },
-        (current: RoomDto | null | undefined) => {
-          if (!current) return nextRoom
-          return { ...current, members: nextRoom.members }
-        }
-      )
+      await applyRoom(queryClient, nextRoom)
       onItemsChange(
         replaceMemberInItems(snapshot.items, snapshot.memberId, created.id)
       )
@@ -326,7 +312,9 @@ export function BillPeople({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             placeholder={
-              emailInvites ? "Add a guest's name or email" : "Add a guest's name"
+              emailInvites
+                ? "Add a guest's name or email"
+                : "Add a guest's name"
             }
             autoComplete="off"
             enterKeyHint="done"
@@ -442,14 +430,14 @@ export function BillPeople({
       )}
       {local ? null : (
         <PayProfileSheet
-        room={room}
-        member={payMember}
-        viewerMemberId={selfMemberId}
-        open={payMember !== null}
-        onOpenChange={(open) => {
-          if (!open) setPayMemberId(null)
-        }}
-      />
+          room={room}
+          member={payMember}
+          viewerMemberId={selfMemberId}
+          open={payMember !== null}
+          onOpenChange={(open) => {
+            if (!open) setPayMemberId(null)
+          }}
+        />
       )}
     </section>
   )

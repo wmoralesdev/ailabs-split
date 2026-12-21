@@ -23,7 +23,7 @@ import {
   transferBeforeMoveOutMessage,
 } from "@/lib/house-permissions"
 import type { HouseMemberDto } from "@/lib/house-types"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import { cn } from "@/lib/utils"
 import {
   addHousePeople,
@@ -97,10 +97,6 @@ export function HousePeople({
     (member) => member.claimed && !member.isOwner
   )
 
-  const invalidate = async () => {
-    await queryClient.invalidateQueries({ queryKey: roomKeys.room(room.code) })
-  }
-
   const emailInvites = useEmailInvites()
   const addMutation = useMutation({
     mutationFn: (input: { names: string[]; invites: PersonInvite[] }) =>
@@ -112,9 +108,7 @@ export function HousePeople({
           invites: emailInvites ? input.invites : [],
         },
       }),
-    onSuccess: async () => {
-      await invalidate()
-    },
+    onSuccess: (next) => applyRoom(queryClient, next),
     onError: (error) => {
       toast.error(
         error instanceof Error ? error.message : "Could not add people"
@@ -129,9 +123,9 @@ export function HousePeople({
         data: { ...viewerPayload(room), memberId: editingId, name },
       })
     },
-    onSuccess: async () => {
+    onSuccess: async (next) => {
       setEditingId(null)
-      await invalidate()
+      await applyRoom(queryClient, next)
     },
     onError: (error) => {
       toast.error(
@@ -149,9 +143,7 @@ export function HousePeople({
       setHouseMemberStay({
         data: { ...viewerPayload(room), ...input },
       }),
-    onSuccess: async () => {
-      await invalidate()
-    },
+    onSuccess: (next) => applyRoom(queryClient, next),
     onError: (error) => {
       toast.error(
         error instanceof Error ? error.message : "Could not save dates"
@@ -166,9 +158,7 @@ export function HousePeople({
         data: { ...viewerPayload(room), memberId: editingId, isGuest },
       })
     },
-    onSuccess: async () => {
-      await invalidate()
-    },
+    onSuccess: (next) => applyRoom(queryClient, next),
     onError: (error) => {
       toast.error(
         error instanceof Error ? error.message : "Could not change this person"
@@ -183,9 +173,9 @@ export function HousePeople({
         data: { ...viewerPayload(room), memberId: editingId },
       })
     },
-    onSuccess: async () => {
+    onSuccess: async (next) => {
       setEditingId(null)
-      await invalidate()
+      await applyRoom(queryClient, next)
     },
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : "Could not remove")
@@ -197,9 +187,9 @@ export function HousePeople({
       transferHouse({
         data: { ...viewerPayload(room), toMemberId },
       }),
-    onSuccess: async () => {
+    onSuccess: async (next) => {
       setTransferOpen(false)
-      await invalidate()
+      await applyRoom(queryClient, next)
       toast.success("House transferred")
     },
     onError: (error) => {

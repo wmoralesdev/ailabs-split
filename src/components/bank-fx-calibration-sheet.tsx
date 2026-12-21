@@ -23,7 +23,7 @@ import {
   formatAtmAmount,
   formatAtmAmountInput,
 } from "@/lib/atm-amount"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import type { CalibrateRoomFxInput } from "@/lib/schemas"
 import {
   computeFxAdjustmentBps,
@@ -202,9 +202,7 @@ export function BankFxCalibrationSheet({
     mutationFn: (input: CalibrateRoomFxInput) =>
       calibrateRoomFx({ data: input }),
     onSuccess: async (updated) => {
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
+      await applyRoom(queryClient, updated)
       toast.success(
         `Using ${formatAdjustmentPercent(updated.fxAdjustmentBps)} bank match`
       )

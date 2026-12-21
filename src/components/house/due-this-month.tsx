@@ -19,7 +19,7 @@ import { dueThisMonth } from "@/lib/house-ledger"
 import type { DueThisMonthItem } from "@/lib/house-ledger"
 import { formatMonth, monthKey } from "@/lib/house-month"
 import { canConfirmDue } from "@/lib/house-permissions"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import { formatMoney } from "@/lib/settle"
 import { confirmDueCharge, skipDueCharge, undoSkipDue } from "@/server/houses"
 import type { RoomDto } from "@/server/rooms"
@@ -49,9 +49,6 @@ export function DueThisMonth({ room }: { room: RoomDto }) {
   const [openKey, setOpenKey] = useState<string | null>(null)
   const openItem = items.find((item) => dueKey(item) === openKey) ?? null
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: roomKeys.room(room.code) })
-
   const confirmMutation = useMutation({
     mutationFn: (input: DueKey) =>
       confirmDueCharge({
@@ -61,9 +58,9 @@ export function DueThisMonth({ room }: { room: RoomDto }) {
           ...input,
         },
       }),
-    onSuccess: async () => {
+    onSuccess: async (next) => {
       setOpenKey(null)
-      await invalidate()
+      await applyRoom(queryClient, next)
     },
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : "Could not confirm")
@@ -79,9 +76,9 @@ export function DueThisMonth({ room }: { room: RoomDto }) {
           ...input,
         },
       }),
-    onSuccess: async (_room, vars) => {
+    onSuccess: async (next, vars) => {
       setOpenKey(null)
-      await invalidate()
+      await applyRoom(queryClient, next)
       toast.success(`Skipped ${formatMonth(vars.periodMonth)}`, {
         action: {
           label: "Undo",
@@ -103,9 +100,7 @@ export function DueThisMonth({ room }: { room: RoomDto }) {
           ...input,
         },
       }),
-    onSuccess: async () => {
-      await invalidate()
-    },
+    onSuccess: (next) => applyRoom(queryClient, next),
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : "Could not undo")
     },

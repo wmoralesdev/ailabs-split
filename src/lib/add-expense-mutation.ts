@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 
 import { roomKeys } from "@/lib/room-query"
+import { staleHomeLists } from "@/lib/room-updates"
 import { equalSplitCents, partsSplitCents } from "@/lib/settle"
 import type { CheckPayloadInput, SplitMode } from "@/lib/schemas"
 import { addExpense } from "@/server/rooms"
@@ -165,6 +166,19 @@ export function registerAddExpenseMutationDefaults(
           ),
         ],
       }))
+      staleHomeLists(queryClient)
+      const pendingOthers = queryClient
+        .getMutationCache()
+        .findAll({
+          mutationKey: ADD_EXPENSE_MUTATION_KEY,
+          status: "pending",
+        })
+        .some((mutation) => {
+          const pending = mutation.state.variables as
+            AddExpenseMutationVars | undefined
+          return pending != null && pending.clientId !== vars.clientId
+        })
+      if (pendingOthers) return
       await queryClient.invalidateQueries({
         queryKey: roomKeys.room(vars.code),
       })

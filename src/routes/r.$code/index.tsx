@@ -75,7 +75,8 @@ import {
 import { formatRelativeTime } from "@/lib/format-relative-time"
 import { itemizedCheckFor } from "@/lib/itemized-expense"
 import { parseRoomKind } from "@/lib/room-kind"
-import { roomKeys, roomQueryOptions } from "@/lib/room-query"
+import { roomQueryOptions } from "@/lib/room-query"
+import { refreshRoom } from "@/lib/room-updates"
 import { useRoomIdentity } from "@/lib/room-identity"
 import {
   computeNetsWithSettlements,
@@ -186,11 +187,7 @@ function RoomHomePage() {
   const { memberId, switchIdentity } = useRoomIdentity()
   const queryClient = useQueryClient()
   const online = useOnlineStatus()
-  const {
-    data: room,
-    isPending,
-    refetch,
-  } = useQuery(roomQueryOptions(code))
+  const { data: room, isPending, refetch } = useQuery(roomQueryOptions(code))
   const pendingExpenseIds = useMutationState({
     filters: { mutationKey: ADD_EXPENSE_MUTATION_KEY, status: "pending" },
     select: (mutation) => {
@@ -252,7 +249,7 @@ function RoomHomePage() {
           )
           break
         } finally {
-          await queryClient.invalidateQueries({ queryKey: roomKeys.room(code) })
+          await refreshRoom(queryClient, code)
         }
 
         const queued = queuedOrderRef.current
@@ -856,9 +853,7 @@ function ExpenseDetailSheet({
   const updateMutation = useMutation({
     mutationFn: (input: UpdateExpenseInput) => updateExpense({ data: input }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
+      await refreshRoom(queryClient, room.code)
       toast.success("Expense updated")
       setEditing(false)
     },
@@ -872,9 +867,7 @@ function ExpenseDetailSheet({
   const deleteMutation = useMutation({
     mutationFn: (input: DeleteExpenseInput) => deleteExpense({ data: input }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
+      await refreshRoom(queryClient, room.code)
       toast.success("Expense deleted")
       onOpenChange(false)
     },

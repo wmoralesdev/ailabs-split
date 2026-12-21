@@ -14,7 +14,7 @@ import {
 import { formatHouseTransfer, houseTransfers } from "@/lib/house-ledger"
 import { canRecordPayment } from "@/lib/house-permissions"
 import { shareRoomLink } from "@/lib/invite-link"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import { formatMoney } from "@/lib/settle"
 import type { Transfer } from "@/lib/settle"
 import { deleteHousePayment, recordHousePayment } from "@/server/houses"
@@ -50,9 +50,6 @@ export function useHouseSettle(room: RoomDto) {
     [room]
   )
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: roomKeys.room(room.code) })
-
   const deleteMutation = useMutation({
     mutationFn: (settlementId: string) =>
       deleteHousePayment({
@@ -62,8 +59,8 @@ export function useHouseSettle(room: RoomDto) {
           settlementId,
         },
       }),
-    onSuccess: async () => {
-      await invalidate()
+    onSuccess: async (next) => {
+      await applyRoom(queryClient, next)
       toast.success("Payment undone")
     },
     onError: (error) => {
@@ -90,7 +87,7 @@ export function useHouseSettle(room: RoomDto) {
     onSuccess: async (next, vars) => {
       setDraft(null)
       setProofOpen(false)
-      await invalidate()
+      await applyRoom(queryClient, next)
       const created = next.settlements.find(
         (row) =>
           row.fromMemberId === vars.fromMemberId &&
@@ -151,7 +148,12 @@ export function useHouseSettle(room: RoomDto) {
   function recordCustom() {
     if (!actorId) return
     const other = members.find((member) => member.id !== actorId)?.id ?? actorId
-    setDraft({ fromId: actorId, toId: other, amountDigits: "", lockPair: false })
+    setDraft({
+      fromId: actorId,
+      toId: other,
+      amountDigits: "",
+      lockPair: false,
+    })
     setProofOpen(false)
   }
 

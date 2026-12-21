@@ -1,6 +1,6 @@
 import { useState } from "react"
 import type { ReactNode } from "react"
-import { useNavigate, useRouter } from "@tanstack/react-router"
+import { useNavigate } from "@tanstack/react-router"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Cancel01Icon, Delete02Icon } from "@hugeicons/core-free-icons"
@@ -18,7 +18,7 @@ import {
 import { hideRoomLocal } from "@/lib/hidden-rooms"
 import { forgetInvite } from "@/lib/pending-invite"
 import { forgetRecentTrip } from "@/lib/recent-trips"
-import { roomKeys } from "@/lib/room-query"
+import { forgetRoom } from "@/lib/room-updates"
 import { useSignedInUserId } from "@/lib/use-auth-user"
 import { cn } from "@/lib/utils"
 import { parseRoomKind, roomKindNoun } from "@/lib/room-kind"
@@ -75,14 +75,12 @@ export function RoomExitControl({
   const parsed = parseRoomKind(kind)
   const noun = roomKindNoun(parsed)
   const userId = useSignedInUserId()
-  const router = useRouter()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [confirmOpen, setConfirmOpen] = useState(false)
 
   async function leaveHome() {
     onDone?.()
-    await router.invalidate()
     if (placement === "page") {
       await navigate({ to: "/", search: { stay: true } })
     }
@@ -99,6 +97,7 @@ export function RoomExitControl({
     },
     onSuccess: async () => {
       toast.success("Hidden from your list")
+      await forgetRoom(queryClient, code)
       await leaveHome()
     },
     onError: (error) => {
@@ -109,13 +108,13 @@ export function RoomExitControl({
   const deleteMutation = useMutation({
     mutationFn: async () => {
       await deleteRoom({ data: { code } })
-      queryClient.removeQueries({ queryKey: roomKeys.room(code) })
       forgetRecentTrip(code)
       forgetInvite(code)
     },
     onSuccess: async () => {
       toast.success(deletedToast(parsed))
       setConfirmOpen(false)
+      await forgetRoom(queryClient, code)
       await leaveHome()
     },
     onError: (error) => {

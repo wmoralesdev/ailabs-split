@@ -27,6 +27,7 @@ import {
 } from "@/lib/pay-details"
 import type { PayAccountType, PayDetailsDto } from "@/lib/pay-details"
 import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import type { RoomKind } from "@/lib/room-kind"
 import { savePayDetails } from "@/server/pay-details"
 import type { RoomDto, RoomMemberDto } from "@/server/rooms"
@@ -157,11 +158,15 @@ export function PayProfileSheet({
           ...(viewerMemberId ? { viewerMemberId } : {}),
         },
       }),
-    onSuccess: async (_room, input) => {
+    onSuccess: async (updated, input) => {
       onOpenChange(false)
       toast.success(input.account ? "Account saved" : "Account removed")
+      await applyRoom(queryClient, updated)
+      const currentCode = updated.code.toUpperCase()
       await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
+        queryKey: roomKeys.all,
+        predicate: (query) =>
+          query.queryKey.length >= 2 && query.queryKey[1] !== currentCode,
       })
     },
     onError: (error) => {

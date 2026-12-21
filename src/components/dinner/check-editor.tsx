@@ -32,7 +32,7 @@ import { hasPendingTicket, takePendingTicket } from "@/lib/pending-ticket"
 import { checkPayloadFromOcr } from "@/lib/receipt-ocr"
 import type { OcrDraft } from "@/lib/receipt-ocr"
 import { hasPendingScan, takePendingScan } from "@/lib/ticket-scan"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom, refreshRoom } from "@/lib/room-updates"
 import { formatMoney } from "@/lib/settle"
 import { scanReceipt } from "@/server/ocr"
 import { confirmCheck, upsertCheck } from "@/server/checks"
@@ -94,7 +94,8 @@ export function CheckEditor({
         : (room.members[0]?.id ?? ""))
   )
   const [payload, setPayload] = useState<CheckPayload>(() => {
-    const source = draft?.initial.payload ?? check?.payload ?? emptyCheckPayload()
+    const source =
+      draft?.initial.payload ?? check?.payload ?? emptyCheckPayload()
     return { ...source, items: payableBillItems(source.items) }
   })
   const draftState: CheckEditorDraftState = {
@@ -125,8 +126,7 @@ export function CheckEditor({
     [payload]
   )
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: roomKeys.room(room.code) })
+  const invalidate = () => refreshRoom(queryClient, room.code)
 
   /**
    * One save: the ticket is stored as it is. When every item has someone,
@@ -189,7 +189,7 @@ export function CheckEditor({
       const nextName = place.slice(0, 60)
       setBillName(nextName)
       void renameRoom({ data: { code: room.code, name: nextName } })
-        .then(invalidate)
+        .then((updated) => applyRoom(queryClient, updated))
         .catch(() => undefined)
     }
     if (ocr.check?.isPrecuenta) setIsPrecuenta(true)
@@ -270,7 +270,6 @@ export function CheckEditor({
     if (ticket) void onScan(ticket.file, ticket.nameFromTicket)
     // Runs once: the photo handed over from the previous screen.
   }, [])
-
 
   const payableItems = payableBillItems(payload.items)
   const unassignedCount = payableItems.filter(

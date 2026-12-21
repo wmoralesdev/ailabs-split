@@ -18,7 +18,7 @@ import {
 import { houseCategoryDisplay } from "@/lib/house-categories"
 import { formatDay, formatMonth } from "@/lib/house-month"
 import { canDeleteCharge, canEditCharge } from "@/lib/house-permissions"
-import { roomKeys } from "@/lib/room-query"
+import { applyRoom } from "@/lib/room-updates"
 import { formatMoney } from "@/lib/settle"
 import { deleteHouseCharge } from "@/server/houses"
 import type { ExpenseDto, RoomDto } from "@/server/rooms"
@@ -56,10 +56,8 @@ export function HouseChargeSheet({
         },
       })
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(room.code),
-      })
+    onSuccess: async (next) => {
+      await applyRoom(queryClient, next)
       onOpenChange(false)
     },
     onError: (error) => {
