@@ -195,7 +195,10 @@ export function ToSettleCard({
   })
 
   if (waiting && !card) return null
-  if (!card) return null
+  if (!card) {
+    // Has bills, trips or houses but nobody owes anything: say so.
+    return candidates.length > 0 || yours.length > 0 ? <EvenCard /> : null
+  }
 
   const detail = formatSettleDetail(card)
   const groups = incomingGroups(card.lines)
@@ -471,5 +474,27 @@ export function ToSettleCard({
         onConfirm={confirmPayAll}
       />
     </>
+  )
+}
+
+/** Quiet stand-in for the balance card when every balance is zero. */
+function EvenCard() {
+  return (
+    <div
+      data-testid="to-settle-card-even"
+      className="mt-3 flex items-center gap-3 rounded-[20px] bg-[color-mix(in_srgb,var(--primary)_14%,var(--card))] py-3 pr-3 pl-4"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block text-[12px] text-muted-foreground">
+          Overall
+        </span>
+        <span className="block font-display text-[26px] leading-tight font-extrabold tracking-tight text-foreground">
+          All even
+        </span>
+      </span>
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+        <HugeiconsIcon icon={CheckmarkCircle02Icon} size={22} strokeWidth={2} />
+      </span>
+    </div>
   )
 }
