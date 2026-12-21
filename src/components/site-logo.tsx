@@ -1,43 +1,49 @@
 import { cn } from "@/lib/utils"
 
-const MARK_DARK = "/brand/ailabs-iso-dark.svg"
-const MARK_LIGHT = "/brand/ailabs-iso-light.svg"
-
 /**
- * Official Ai Labs lockup: brand isotype + live Plus Jakarta Sans Medium 500.
- * Inks match public/brand/ailabs-dark.svg (Ai #8B7BC7, Labs #303030).
+ * Split's "S doble" mark: two equal arcs, rotated 180°, that never touch.
+ * Same geometry as public/brand/split-icon.svg, cropped to the glyph.
+ * Inks follow the theme: primary (purple) on top, foreground (ink) below.
  */
+export function SplitMark({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="300 184 424 656"
+      aria-hidden="true"
+      className={cn("h-[1.3em] w-auto shrink-0", className)}
+      fill="none"
+      strokeWidth={112}
+      strokeLinecap="round"
+    >
+      <path
+        d="M615.3 318.5 A136 136 0 1 0 424 493.8"
+        className="stroke-primary"
+      />
+      <path
+        d="M600 530.2 A136 136 0 1 1 408.7 705.5"
+        className="stroke-foreground"
+      />
+    </svg>
+  )
+}
+
+/** Split lockup: the mark plus the live wordmark. */
 export function SiteLogo({ className }: { className?: string }) {
   return (
     <span
       role="img"
-      aria-label="Ai Labs"
-      className={cn("inline-flex shrink-0 items-center gap-2", className)}
+      aria-label="Split"
+      className={cn(
+        "inline-flex shrink-0 items-center gap-[0.4em] text-[17px]",
+        className
+      )}
     >
-      <img
-        src={MARK_DARK}
-        alt=""
-        width={278}
-        height={324}
-        draggable={false}
-        className="h-6 w-auto dark:hidden"
-      />
-      <img
-        src={MARK_LIGHT}
-        alt=""
-        width={278}
-        height={324}
-        draggable={false}
-        className="hidden h-6 w-auto dark:block"
-      />
+      <SplitMark />
       <span
         aria-hidden="true"
-        className="ailabs-wordmark inline-flex items-baseline gap-[0.28em]"
+        className="font-display leading-none font-bold tracking-tight text-foreground"
       >
-        <span className="font-medium text-[#8B7BC7]">Ai</span>
-        <span className="font-medium text-[#303030] dark:text-[#EDEDED]">
-          Labs
-        </span>
+        Split
       </span>
     </span>
   )

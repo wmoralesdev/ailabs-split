@@ -126,26 +126,18 @@ function AuthSheet() {
   )
 }
 
+/** The app icon, shown the way iOS shows it: a squircle tile. */
 function BrandMark() {
   return (
-    <span className="mb-4 flex items-center gap-2" aria-hidden>
-      <img
-        src="/brand/ailabs-iso-dark.svg"
-        alt=""
-        width={278}
-        height={324}
-        className="h-7 w-auto dark:hidden"
-        draggable={false}
-      />
-      <img
-        src="/brand/ailabs-iso-light.svg"
-        alt=""
-        width={278}
-        height={324}
-        className="hidden h-7 w-auto dark:block"
-        draggable={false}
-      />
-    </span>
+    <img
+      src="/brand/split-icon.svg"
+      alt=""
+      aria-hidden
+      width={1024}
+      height={1024}
+      className="mb-4 size-12 rounded-[22.37%] shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+      draggable={false}
+    />
   )
 }
 
