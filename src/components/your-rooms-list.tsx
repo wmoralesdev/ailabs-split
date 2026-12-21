@@ -1,5 +1,12 @@
+import { useMemo } from "react"
+
 import { HouseRowBalance } from "@/components/house/house-row-balance"
-import { RoomListRow, RoomListSection, RoomRowTime } from "@/components/room-list"
+import {
+  RoomListRow,
+  RoomListSection,
+  RoomRowTime,
+} from "@/components/room-list"
+import { useHiddenRoomCodes } from "@/lib/hidden-rooms"
 import { formatRecentTripOpened } from "@/lib/recent-trips"
 import { parseRoomKind } from "@/lib/room-kind"
 import type { OwnedRoomDto } from "@/server/rooms"
@@ -11,12 +18,18 @@ export function YourRoomsList({
   rooms: OwnedRoomDto[]
   onChanged?: () => void
 }) {
-  if (rooms.length === 0) return null
+  const hiddenCodes = useHiddenRoomCodes()
+  const visible = useMemo(() => {
+    const hidden = new Set(hiddenCodes.map((code) => code.toUpperCase()))
+    return rooms.filter((room) => !hidden.has(room.code.toUpperCase()))
+  }, [hiddenCodes, rooms])
+
+  if (visible.length === 0) return null
 
   return (
     <RoomListSection title="Yours" label="Your bills, trips, and houses">
       {(editing) =>
-        rooms.map((room) => {
+        visible.map((room) => {
           const kind = parseRoomKind(room.kind)
           return (
             <RoomListRow

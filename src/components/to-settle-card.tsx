@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
-import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowRight01Icon,
@@ -21,7 +21,6 @@ import {
 import {
   buildSettleAllCard,
   candidateDinnerCodes,
-  dinnerSettleLine,
   formatLineAmount,
   formatLinePayHint,
   formatPayAllSummary,
@@ -30,94 +29,71 @@ import {
   formatSettleDetail,
   incomingGroups,
   outgoingSettleItems,
-  readHiddenDinnerCodes,
 } from "@/lib/dinner-settle-all"
 import type { DinnerSettleLine, ReceiveItem } from "@/lib/dinner-settle-all"
-import { mergeHiddenRoomCodes } from "@/lib/hidden-rooms"
+import { homeKeys } from "@/lib/home-keys"
+import { settleLinesQueryOptions } from "@/lib/home-query"
+import { useHiddenRoomCodes } from "@/lib/hidden-rooms"
 import { formatMoney } from "@/lib/settle"
-import { listRecentTrips } from "@/lib/recent-trips"
-import { roomKeys, roomQueryOptions } from "@/lib/room-query"
+import { useRecentTrips } from "@/lib/recent-trips"
+import { roomKeys } from "@/lib/room-query"
+import { useSignedInUserId } from "@/lib/use-auth-user"
 import { deleteSettlements, recordSettlements } from "@/server/rooms"
 import type { OwnedRoomDto } from "@/server/rooms"
 
-type Candidate = { code: string; memberId: string }
-
-function readCandidates(
+function sortSettleLines(
+  lines: readonly DinnerSettleLine[],
   yours: readonly OwnedRoomDto[],
-  extraHidden: readonly string[]
-): Candidate[] {
-  const hidden = readHiddenDinnerCodes(extraHidden)
-  const codes = candidateDinnerCodes({
-    recent: listRecentTrips(),
-    yours,
-    hidden,
+  recent: ReturnType<typeof useRecentTrips>,
+  hidden: readonly string[]
+): DinnerSettleLine[] {
+  const order = candidateDinnerCodes({ recent, yours, hidden })
+  const index = new Map(order.map((code, i) => [code, i]))
+  return [...lines].sort((a, b) => {
+    const left = index.get(a.code.toUpperCase()) ?? Number.MAX_SAFE_INTEGER
+    const right = index.get(b.code.toUpperCase()) ?? Number.MAX_SAFE_INTEGER
+    return left - right
   })
-  const seatByCode = new Map(
-    yours.flatMap((room) => (room.memberId ? [[room.code, room.memberId]] : []))
-  )
-  const out: Candidate[] = []
-  for (const code of codes) {
-    // The account's own seat: what it owes is the same on every device.
-    const memberId = seatByCode.get(code)
-    if (memberId) out.push({ code, memberId })
-  }
-  return out
 }
 
-export function ToSettleCard({
-  yours,
-  serverHiddenCodes,
-  revision = 0,
-}: {
-  yours: readonly OwnedRoomDto[]
-  serverHiddenCodes: readonly string[]
-  revision?: number
-}) {
+export function ToSettleCard({ yours }: { yours: readonly OwnedRoomDto[] }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const [candidates, setCandidates] = useState<Candidate[]>([])
+  const userId = useSignedInUserId()
+  const hiddenCodes = useHiddenRoomCodes()
+  const recent = useRecentTrips()
   const [listOpen, setListOpen] = useState(false)
   const [proofOpen, setProofOpen] = useState(false)
 
-  const refreshCandidates = useCallback(() => {
-    mergeHiddenRoomCodes([...serverHiddenCodes])
-    setCandidates(readCandidates(yours, serverHiddenCodes))
-  }, [serverHiddenCodes, yours])
-
-  useEffect(() => {
-    refreshCandidates()
-    window.addEventListener("focus", refreshCandidates)
-    return () => window.removeEventListener("focus", refreshCandidates)
-  }, [refreshCandidates, revision])
-
-  const queries = useQueries({
-    queries: candidates.map(({ code }) => roomQueryOptions(code)),
+  const settleQuery = useQuery({
+    ...settleLinesQueryOptions,
+    enabled: Boolean(userId),
   })
 
   const lines = useMemo(() => {
-    const next: DinnerSettleLine[] = []
-    for (const [index, candidate] of candidates.entries()) {
-      const room = queries[index]?.data
-      if (!room) continue
-      const line = dinnerSettleLine(room, candidate.memberId)
-      if (line) next.push(line)
-    }
-    return next
-  }, [candidates, queries])
+    const hidden = new Set(hiddenCodes.map((code) => code.toUpperCase()))
+    const visible = (settleQuery.data ?? []).filter(
+      (line) => !hidden.has(line.code.toUpperCase())
+    )
+    return sortSettleLines(visible, yours, recent, hiddenCodes)
+  }, [hiddenCodes, recent, settleQuery.data, yours])
 
   const card = buildSettleAllCard(lines)
   const payAll = card ? formatPayAllSummary(card) : null
   const payItems = card ? outgoingSettleItems(card.lines) : []
-  const waiting = queries.some((query) => query.isPending)
+  const waiting = settleQuery.isPending
 
   const invalidateLines = async () => {
-    if (!card) return
-    await Promise.all(
-      card.lines.map((line) =>
-        queryClient.invalidateQueries({ queryKey: roomKeys.room(line.code) })
-      )
-    )
-    refreshCandidates()
+    const codes = card
+      ? card.lines.map((line) => line.code)
+      : lines.map((line) => line.code)
+    await Promise.all([
+      ...codes.map((code) =>
+        queryClient.invalidateQueries({ queryKey: roomKeys.room(code) })
+      ),
+      queryClient.invalidateQueries({ queryKey: homeKeys.rooms }),
+      queryClient.invalidateQueries({ queryKey: homeKeys.settleLines }),
+    ])
   }
 
   const deleteMutation = useMutation({
@@ -195,7 +171,7 @@ export function ToSettleCard({
   if (waiting && !card) return null
   if (!card) {
     // Has bills, trips or houses but nobody owes anything: say so.
-    return candidates.length > 0 || yours.length > 0 ? <EvenCard /> : null
+    return yours.length > 0 || lines.length > 0 ? <EvenCard /> : null
   }
 
   const detail = formatSettleDetail(card)
@@ -280,7 +256,10 @@ export function ToSettleCard({
         {breakdown.length > 0 ? (
           <span className="mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 border-t border-primary-foreground/20 pt-2 text-[12.5px]">
             {breakdown.map((side) => (
-              <span key={side.label} className="inline-flex items-center gap-1.5">
+              <span
+                key={side.label}
+                className="inline-flex items-center gap-1.5"
+              >
                 <span
                   aria-hidden
                   className={
@@ -483,9 +462,7 @@ function EvenCard() {
       className="mt-3 flex items-center gap-3 rounded-[20px] bg-[color-mix(in_srgb,var(--primary)_14%,var(--card))] py-3 pr-3 pl-4"
     >
       <span className="min-w-0 flex-1">
-        <span className="block text-[12px] text-muted-foreground">
-          Overall
-        </span>
+        <span className="block text-[12px] text-muted-foreground">Overall</span>
         <span className="block font-display text-[26px] leading-tight font-extrabold tracking-tight text-foreground">
           All even
         </span>

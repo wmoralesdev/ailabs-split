@@ -14,22 +14,32 @@ import { PullToRefresh } from "@/components/pull-to-refresh"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Skeleton } from "@/components/ui/skeleton"
 import { searchContacts } from "@/lib/contact-search"
 import type { ContactDto } from "@/lib/contact-search"
 import { useOnlineStatus } from "@/lib/online-status"
 import { isEmail, normalizeEmail, parsePersonEntry } from "@/lib/email-address"
-import { contactKeys, useContacts } from "@/lib/use-contacts"
+import {
+  contactKeys,
+  contactsQueryOptions,
+  useContactsQuery,
+} from "@/lib/use-contacts"
 import { deleteContact, saveContact } from "@/server/contacts"
 
 export const Route = createFileRoute("/contacts")({
   beforeLoad: ({ context }) => {
     if (!context.userId) throw redirect({ to: "/" })
   },
+  loader: ({ context }) => {
+    void context.queryClient.prefetchQuery(contactsQueryOptions)
+  },
   component: ContactsPage,
 })
 
 function ContactsPage() {
-  const contacts = useContacts()
+  const contactsQuery = useContactsQuery()
+  const contacts = contactsQuery.data ?? []
+  const showSkeleton = contactsQuery.isPending
   const queryClient = useQueryClient()
   const online = useOnlineStatus()
   const [query, setQuery] = useState("")
@@ -115,7 +125,9 @@ function ContactsPage() {
             />
           ) : null}
 
-          {shown.length === 0 ? (
+          {showSkeleton ? (
+            <ContactsSkeleton />
+          ) : shown.length === 0 ? (
             suggestion || adding ? null : (
               <p className="mt-8 text-center text-[15px] text-muted-foreground">
                 {contacts.length === 0
@@ -182,6 +194,24 @@ function ContactsPage() {
         </AppPage>
       </PullToRefresh>
     </AppShell>
+  )
+}
+
+function ContactsSkeleton() {
+  return (
+    <ul className="surface mt-4 flex flex-col px-4" aria-hidden>
+      {Array.from({ length: 6 }, (_, index) => (
+        <li
+          key={index}
+          className="flex min-h-14 items-center gap-3 border-b border-border py-2 last:border-b-0"
+        >
+          <span className="min-w-0 flex-1">
+            <Skeleton className="h-4 w-36 rounded-md" />
+            <Skeleton className="mt-1.5 h-3 w-48 rounded-md" />
+          </span>
+        </li>
+      ))}
+    </ul>
   )
 }
 
