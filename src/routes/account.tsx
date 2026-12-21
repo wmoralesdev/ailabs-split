@@ -5,6 +5,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import type { IconSvgElement } from "@hugeicons/react"
 import {
   ArrowRight01Icon,
+  ArrowUpRight01Icon,
   ComputerIcon,
   Mail01Icon,
   Moon02Icon,
@@ -26,6 +27,8 @@ export const Route = createFileRoute("/account")({
   loader: async () => ({ displayName: await fetchSignedInDisplayName() }),
   component: AccountPage,
 })
+
+const AILABS_URL = "https://ailabs.sv"
 
 const THEMES: Array<{ value: Theme; label: string; icon: IconSvgElement }> = [
   { value: "light", label: "Light", icon: Sun01Icon },
@@ -127,13 +130,49 @@ function AccountPage() {
           </div>
         </section>
 
-        {clerkUiEnabled() ? <SignOutButton /> : null}
+        <section className="mt-8" aria-labelledby="about-heading">
+          <h2 id="about-heading" className="group-label">
+            About
+          </h2>
+          <ul className="group-list mt-1">
+            <li>
+              <a
+                href={AILABS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group-row-hit w-full"
+              >
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted">
+                  <img
+                    src="/brand/ailabs-iso-dark.svg"
+                    alt=""
+                    className="h-[18px] w-auto dark:hidden"
+                  />
+                  <img
+                    src="/brand/ailabs-iso-light.svg"
+                    alt=""
+                    className="hidden h-[18px] w-auto dark:block"
+                  />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">Made by Ai Labs</span>
+                  <span className="block text-[13px] text-muted-foreground">
+                    See what else we build at ailabs.sv
+                  </span>
+                </span>
+                <HugeiconsIcon
+                  icon={ArrowUpRight01Icon}
+                  size={16}
+                  strokeWidth={2}
+                  className="shrink-0 text-muted-foreground"
+                />
+                <span className="sr-only">(opens in a new tab)</span>
+              </a>
+            </li>
+          </ul>
+        </section>
 
-        <footer className="mt-12 mb-6 flex flex-col items-center gap-1 text-center">
-          <p className="text-[13px] text-muted-foreground">
-            Split, made by Ai Labs
-          </p>
-        </footer>
+        {clerkUiEnabled() ? <SignOutButton /> : null}
       </AppPage>
     </AppShell>
   )
