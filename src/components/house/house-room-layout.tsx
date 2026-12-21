@@ -5,11 +5,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { HouseGate } from "@/components/house/house-gate"
 import { RoomShell } from "@/components/room-shell"
-import {
-  forgetMember,
-  recallMember,
-  rememberMember,
-} from "@/lib/member-storage"
 import { markInstallEligible } from "@/lib/pwa-install"
 import { RoomIdentityContext } from "@/lib/room-identity"
 import { roomKeys, roomQueryOptions } from "@/lib/room-query"
@@ -24,19 +19,16 @@ import {
 export function HouseRoomLayout({
   code,
   claimMemberId,
-  suggestedName,
   createdSheet,
 }: {
   code: string
   claimMemberId?: string
-  suggestedName?: string
   createdSheet: ReactNode
 }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const [memberId, setMemberId] = useState<string | null>(() =>
-    recallMember(code)
-  )
+  // The seat tied to this account; the server decides, never this device.
+  const [memberId, setMemberId] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [claimAttempted, setClaimAttempted] = useState(false)
@@ -49,7 +41,6 @@ export function HouseRoomLayout({
   useEffect(() => {
     const viewerId = room?.house?.viewer.memberId
     if (!viewerId) return
-    rememberMember(code, viewerId)
     setMemberId(viewerId)
   }, [code, room?.house?.viewer.memberId])
 
@@ -61,7 +52,6 @@ export function HouseRoomLayout({
     setError(null)
     void claimHousemate({ data: { code, memberId: claimMemberId } })
       .then(async (result) => {
-        rememberMember(code, result.memberId)
         markInstallEligible()
         setMemberId(result.memberId)
         await invalidateRoom()
@@ -83,7 +73,6 @@ export function HouseRoomLayout({
     setPending(true)
     try {
       const result = await claimHousemate({ data: { code, memberId: id } })
-      rememberMember(code, result.memberId)
       markInstallEligible()
       setMemberId(result.memberId)
       await invalidateRoom()
@@ -94,12 +83,11 @@ export function HouseRoomLayout({
     }
   }
 
-  async function onJoinHousemate(name: string) {
+  async function onJoinHousemate() {
     setError(null)
     setPending(true)
     try {
-      const result = await joinHouseAsHousemate({ data: { code, name } })
-      rememberMember(code, result.memberId)
+      const result = await joinHouseAsHousemate({ data: { code } })
       markInstallEligible()
       setMemberId(result.memberId)
       await invalidateRoom()
@@ -110,12 +98,11 @@ export function HouseRoomLayout({
     }
   }
 
-  async function onJoinGuest(name: string) {
+  async function onJoinGuest() {
     setError(null)
     setPending(true)
     try {
-      const result = await joinHouseAsGuest({ data: { code, name } })
-      rememberMember(code, result.memberId)
+      const result = await joinHouseAsGuest({ data: { code } })
       markInstallEligible()
       setMemberId(result.memberId)
       await invalidateRoom()
@@ -131,7 +118,6 @@ export function HouseRoomLayout({
     setPending(true)
     try {
       const result = await claimHouseGuest({ data: { code, memberId: id } })
-      rememberMember(code, result.memberId)
       markInstallEligible()
       setMemberId(result.memberId)
       await invalidateRoom()
@@ -143,25 +129,23 @@ export function HouseRoomLayout({
   }
 
   function switchIdentity() {
-    forgetMember(code)
     setMemberId(null)
     setError(null)
   }
 
   if (!room) return <>{createdSheet}</>
 
-  const viewerId = room.house?.viewer.memberId ?? memberId
+  const viewerId = room.house?.viewer.memberId ?? null
   if (!viewerId) {
     return (
       <>
         <HouseGate
           room={room}
-          suggestedName={suggestedName}
           pending={pending}
           error={error}
           onClaimHousemate={(id) => void onClaimHousemate(id)}
-          onJoinHousemate={(name) => void onJoinHousemate(name)}
-          onJoinGuest={(name) => void onJoinGuest(name)}
+          onJoinHousemate={() => void onJoinHousemate()}
+          onJoinGuest={() => void onJoinGuest()}
           onClaimGuest={(id) => void onClaimGuest(id)}
         />
         {createdSheet}

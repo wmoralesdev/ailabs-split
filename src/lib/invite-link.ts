@@ -9,7 +9,7 @@ function appOrigin(): string {
     : FALLBACK_ORIGIN
 }
 
-/** Public invite URL for a trip (no personal `?as=` reclaim). */
+/** Public invite URL for a trip. Opening it still needs an account. */
 export function inviteLink(tripCode: string): string {
   return new URL(`/r/${tripCode.toUpperCase()}`, appOrigin()).toString()
 }

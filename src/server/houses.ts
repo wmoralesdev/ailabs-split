@@ -1,10 +1,11 @@
 import { createServerFn } from "@tanstack/react-start"
+
+import { signedIn } from "@/server/signed-in"
 import { getRequestHeader } from "@tanstack/react-start/server"
 import type { ZodType } from "zod"
 
 import {
   alreadyInHouseMessage,
-  housemateNameTakenMessage,
   resolveHouseViewer,
   spotClaimedMessage,
 } from "@/lib/house-actor"
@@ -73,7 +74,11 @@ import {
   updateHouseChargeSchema,
 } from "@/lib/schemas"
 import type { CheckPayloadInput, SplitMode } from "@/lib/schemas"
-import { getAuthUserId } from "@/server/auth-user.server"
+import {
+  accountSeatName,
+  freeSeatName,
+  getAuthUserId,
+} from "@/server/auth-user.server"
 import {
   itemizedExpenseShares,
   syncItemizedCheck,
@@ -191,6 +196,7 @@ function uniqueNames(names: string[]): string[] {
 }
 
 export const createHouse = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(createHouseSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("create-house")
@@ -199,7 +205,7 @@ export const createHouse = createServerFn({ method: "POST" })
       throw new Error("Sign in to start a house")
     }
 
-    const creatorName = data.creatorName.trim()
+    const creatorName = await accountSeatName()
     const housemates = uniqueNames(data.housemateNames).filter(
       (name) => name.toLowerCase() !== creatorName.toLowerCase()
     )
@@ -260,6 +266,7 @@ export const createHouse = createServerFn({ method: "POST" })
   })
 
 export const claimHousemate = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(claimHousemateSchema, data))
   .handler(async ({ data }): Promise<{ room: RoomDto; memberId: string }> => {
     limitWrites("claim-housemate")
@@ -306,6 +313,7 @@ export const claimHousemate = createServerFn({ method: "POST" })
   })
 
 export const joinHouseAsHousemate = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(joinHouseAsHousemateSchema, data))
   .handler(async ({ data }): Promise<{ room: RoomDto; memberId: string }> => {
     limitWrites("join-house-housemate")
@@ -318,14 +326,13 @@ export const joinHouseAsHousemate = createServerFn({ method: "POST" })
     if (existing) {
       throw new Error(alreadyInHouseMessage(existing.name))
     }
-    if (sameName(house.members, data.name)) {
-      throw new Error("That name is already in this house")
-    }
-
     const created = await prisma.member.create({
       data: {
         roomId: house.id,
-        name: data.name.trim(),
+        name: freeSeatName(
+          await accountSeatName(),
+          house.members.map((member) => member.name)
+        ),
         userId,
         isGuest: false,
         joinedOn: isoDateToUtc(localIsoDate()),
@@ -340,33 +347,31 @@ export const joinHouseAsHousemate = createServerFn({ method: "POST" })
   })
 
 export const joinHouseAsGuest = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(joinHouseAsGuestSchema, data))
   .handler(async ({ data }): Promise<{ room: RoomDto; memberId: string }> => {
     limitWrites("join-house-guest")
+    const userId = await getAuthUserId()
+    if (!userId) throw new Error("Sign in to claim this")
     const house = await loadHouseRow(data.code)
-    const match = sameName(house.members, data.name)
-    const matched = match
-      ? house.members.find((member) => member.name === match.name)
-      : undefined
-    if (matched && !matched.isGuest) {
-      throw new Error(housemateNameTakenMessage())
-    }
-    if (matched?.isGuest && !matched.userId) {
-      const room = await getRoomByCode({
-        data: { code: house.code, viewerMemberId: matched.id },
-      })
-      if (!room) throw new Error("House not found")
-      return { room, memberId: matched.id }
+    const existing = house.members.find((member) => member.userId === userId)
+    if (existing) {
+      throw new Error(alreadyInHouseMessage(existing.name))
     }
 
     const created = await prisma.member.create({
       data: {
         roomId: house.id,
-        name: data.name.trim(),
+        name: freeSeatName(
+          await accountSeatName(),
+          house.members.map((member) => member.name)
+        ),
+        userId,
         isGuest: true,
         joinedOn: isoDateToUtc(localIsoDate()),
       },
     })
+    await rememberJoiner({ memberId: created.id, userId })
     const room = await getRoomByCode({
       data: { code: house.code, viewerMemberId: created.id },
     })
@@ -375,14 +380,28 @@ export const joinHouseAsGuest = createServerFn({ method: "POST" })
   })
 
 export const claimHouseGuest = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(claimHouseGuestSchema, data))
   .handler(async ({ data }): Promise<{ room: RoomDto; memberId: string }> => {
     limitWrites("claim-house-guest")
+    const userId = await getAuthUserId()
+    if (!userId) throw new Error("Sign in to claim this")
     const house = await loadHouseRow(data.code)
+    const existing = house.members.find((member) => member.userId === userId)
+    if (existing) {
+      throw new Error(alreadyInHouseMessage(existing.name))
+    }
     const seat = house.members.find((member) => member.id === data.memberId)
-    if (!seat || !seat.isGuest || seat.userId) {
+    if (!seat || !seat.isGuest) {
       throw new Error("House not found")
     }
+    if (seat.userId) throw new Error(spotClaimedMessage())
+    const linked = await prisma.member.updateMany({
+      where: { id: seat.id, userId: null },
+      data: { userId },
+    })
+    if (linked.count === 0) throw new Error(spotClaimedMessage())
+    await rememberJoiner({ memberId: seat.id, userId })
     const room = await getRoomByCode({
       data: { code: house.code, viewerMemberId: seat.id },
     })
@@ -391,6 +410,7 @@ export const claimHouseGuest = createServerFn({ method: "POST" })
   })
 
 export const addHousePeople = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(addHousePeopleSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("add-house-people")
@@ -428,6 +448,7 @@ export const addHousePeople = createServerFn({ method: "POST" })
   })
 
 export const renameHouseMember = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(renameHouseMemberSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("rename-house-member")
@@ -463,6 +484,7 @@ export const renameHouseMember = createServerFn({ method: "POST" })
   })
 
 export const setHouseMemberStay = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(setHouseMemberStaySchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("set-house-stay")
@@ -514,6 +536,7 @@ export const setHouseMemberStay = createServerFn({ method: "POST" })
   })
 
 export const setHouseMemberKind = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(setHouseMemberKindSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("set-house-kind")
@@ -543,6 +566,7 @@ export const setHouseMemberKind = createServerFn({ method: "POST" })
   })
 
 export const removeHouseMember = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(removeHouseMemberSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("remove-house-member")
@@ -577,6 +601,7 @@ export const removeHouseMember = createServerFn({ method: "POST" })
   })
 
 export const transferHouse = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(transferHouseSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("transfer-house")
@@ -663,6 +688,7 @@ function itemizedChargeWrite(
 }
 
 export const addHouseCharge = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(addHouseChargeSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("add-house-charge")
@@ -738,6 +764,7 @@ export const addHouseCharge = createServerFn({ method: "POST" })
   })
 
 export const updateHouseCharge = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(updateHouseChargeSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("update-house-charge")
@@ -805,6 +832,7 @@ export const updateHouseCharge = createServerFn({ method: "POST" })
   })
 
 export const deleteHouseCharge = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(deleteHouseChargeSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("delete-house-charge")
@@ -829,6 +857,7 @@ export const deleteHouseCharge = createServerFn({ method: "POST" })
   })
 
 export const recordHousePayment = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(recordHousePaymentSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("record-house-payment")
@@ -882,6 +911,7 @@ export const recordHousePayment = createServerFn({ method: "POST" })
   })
 
 export const deleteHousePayment = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(deleteHousePaymentSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("delete-house-payment")
@@ -930,6 +960,7 @@ function assertPeriodAllowed(startMonth: string, periodMonth: string) {
 }
 
 export const saveRecurringTemplate = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(saveRecurringTemplateSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("save-recurring-template")
@@ -1003,6 +1034,7 @@ export const saveRecurringTemplate = createServerFn({ method: "POST" })
   })
 
 export const archiveRecurringTemplate = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) =>
     parseOrThrow(archiveRecurringTemplateSchema, data)
   )
@@ -1026,6 +1058,7 @@ export const archiveRecurringTemplate = createServerFn({ method: "POST" })
   })
 
 export const confirmDueCharge = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(confirmDueChargeSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("confirm-due-charge")
@@ -1130,6 +1163,7 @@ export const confirmDueCharge = createServerFn({ method: "POST" })
   })
 
 export const skipDueCharge = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(skipDueChargeSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("skip-due-charge")
@@ -1161,6 +1195,7 @@ export const skipDueCharge = createServerFn({ method: "POST" })
   })
 
 export const undoSkipDue = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(undoSkipDueSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("undo-skip-due")
@@ -1190,6 +1225,7 @@ export type HouseRowBalanceDto = {
 }
 
 export const getHouseRowBalances = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(getHouseRowBalancesSchema, data))
   .handler(async ({ data }): Promise<{ items: HouseRowBalanceDto[] }> => {
     if (data.items.length === 0) return { items: [] }
@@ -1266,6 +1302,7 @@ export const getHouseRowBalances = createServerFn({ method: "POST" })
   })
 
 export const getHouseReceiptPhoto = createServerFn({ method: "GET" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(getHouseReceiptPhotoSchema, data))
   .handler(
     async ({ data }): Promise<{ mimeType: string; base64: string } | null> => {

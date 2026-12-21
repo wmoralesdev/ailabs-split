@@ -28,7 +28,7 @@ export function houseRoleForMember(
   return "HOUSEMATE"
 }
 
-/** Clerk seat wins. A device memberId can only act as an unclaimed guest. */
+/** The seat tied to this account; everyone else only looks. */
 export function resolveHouseViewer(input: {
   ownerUserId: string | null
   members: HouseActorMember[]
@@ -47,14 +47,6 @@ export function resolveHouseViewer(input: {
         memberId: claimed.id,
         role: houseRoleForMember(claimed, input.ownerUserId, today),
       }
-    }
-  }
-
-  const guestId = input.viewerMemberId
-  if (guestId) {
-    const guest = input.members.find((member) => member.id === guestId)
-    if (guest?.isGuest && !guest.userId) {
-      return { memberId: guest.id, role: "GUEST" }
     }
   }
 

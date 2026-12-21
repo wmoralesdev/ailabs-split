@@ -16,7 +16,6 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { hideRoomLocal } from "@/lib/hidden-rooms"
-import { forgetMember } from "@/lib/member-storage"
 import { forgetInvite } from "@/lib/pending-invite"
 import { forgetRecentTrip } from "@/lib/recent-trips"
 import { forgetRoomCache } from "@/lib/room-cache"
@@ -115,7 +114,6 @@ export function RoomExitControl({
       forgetRoomCache(code)
       forgetRecentTrip(code)
       forgetInvite(code)
-      forgetMember(code)
     },
     onSuccess: async () => {
       toast.success(deletedToast(parsed))

@@ -1,4 +1,6 @@
 import { createServerFn } from "@tanstack/react-start"
+
+import { signedIn } from "@/server/signed-in"
 import { getRequestHeader } from "@tanstack/react-start/server"
 
 import { getAuthUserId } from "@/server/auth-user.server"
@@ -92,6 +94,7 @@ async function writeProfile(
  * every room; someone added by name keeps it on their seat in this room.
  */
 export const savePayDetails = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => {
     const result = savePayDetailsSchema.safeParse(data)
     if (!result.success) {

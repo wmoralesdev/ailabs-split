@@ -9,39 +9,22 @@ import { z } from "zod"
 import { BaseCurrencyPicker } from "@/components/base-currency-picker"
 import { TicketPhotoPicker } from "@/components/ticket-photo-picker"
 import { WithDisplayName } from "@/components/with-display-name"
-import {
-  Field,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from "@/components/ui/field"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Form, FormField } from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
 import { startBillDraft } from "@/lib/bill-draft"
 import type { CompressedImage } from "@/lib/compress-image"
-import { nextCreatorName } from "@/lib/clerk-display-name"
 import {
   defaultDinnerName,
   getLastCurrency,
-  getLastName,
   rememberCurrency,
-  rememberName,
 } from "@/lib/landing-prefs"
-import { rememberMember } from "@/lib/member-storage"
 import { markInstallEligible } from "@/lib/pwa-install"
 import { useRequireSignIn } from "@/lib/use-auth-user"
 import { compressTicketNow, startPendingDinnerScan } from "@/lib/ticket-scan"
 import { createRoom } from "@/server/rooms"
 
-const NAME_REQUIRED = "Write your name so the others know who paid"
-
 const dinnerSchema = z.object({
   currency: z.string().min(3),
-  creatorName: z
-    .string()
-    .trim()
-    .min(1, NAME_REQUIRED)
-    .max(40, "Name is too long"),
 })
 type DinnerValues = z.infer<typeof dinnerSchema>
 
@@ -70,30 +53,16 @@ function CreateDinnerFields({
 }) {
   const form = useForm<DinnerValues>({
     resolver: zodResolver(dinnerSchema),
-    defaultValues: { currency: "USD", creatorName: displayName },
+    defaultValues: { currency: "USD" },
   })
   const [editCurrency, setEditCurrency] = useState(false)
   const currency = form.watch("currency")
   const requireSignIn = useRequireSignIn()
-  const nameEdited = Boolean(form.formState.dirtyFields.creatorName)
 
   useEffect(() => {
     const lastCurrency = getLastCurrency()
     if (lastCurrency) form.setValue("currency", lastCurrency)
   }, [form])
-
-  useEffect(() => {
-    if (nameEdited) return
-    const next = nextCreatorName({
-      clerkName: displayName,
-      lastName: getLastName(),
-    })
-    if (!next || form.getValues("creatorName") === next) return
-    form.setValue("creatorName", next, {
-      shouldDirty: false,
-      shouldValidate: false,
-    })
-  }, [displayName, form, nameEdited])
 
   const mutation = useMutation({
     mutationFn: (data: {
@@ -112,7 +81,6 @@ function CreateDinnerFields({
         },
       }),
     onSuccess: async (room, variables) => {
-      rememberMember(room.code, room.members[0].id)
       markInstallEligible()
       if (variables.ticket && variables.compressed) {
         startPendingDinnerScan({
@@ -133,8 +101,8 @@ function CreateDinnerFields({
   })
 
   function start(values: DinnerValues, ticket: File | null) {
-    const creatorName = values.creatorName.trim()
-    rememberName(creatorName)
+    // Shown on the draft until it saves; the server names the seat itself.
+    const creatorName = displayName.trim() || "Me"
     rememberCurrency(values.currency)
     if (!ticket) {
       // Typed by hand: nothing is saved until the bill has items or people.
@@ -155,17 +123,6 @@ function CreateDinnerFields({
     })
   }
 
-  /** Synchronous so the file picker still opens inside the tap. */
-  function nameReady(): boolean {
-    const name = form.getValues("creatorName").trim()
-    if (name && name.length <= 40) return true
-    form.setError("creatorName", {
-      message: name ? "Name is too long" : NAME_REQUIRED,
-    })
-    form.setFocus("creatorName")
-    return false
-  }
-
   const scanning = mutation.isPending && Boolean(mutation.variables.ticket)
 
   return (
@@ -175,27 +132,6 @@ function CreateDinnerFields({
         className="flex flex-col gap-4"
       >
         <FieldGroup className="gap-4">
-          <FormField
-            control={form.control}
-            name="creatorName"
-            render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid || undefined}>
-                <FieldLabel htmlFor="creator-name">Your name</FieldLabel>
-                <Input
-                  id="creator-name"
-                  placeholder="Ana"
-                  autoComplete="given-name"
-                  enterKeyHint="done"
-                  aria-invalid={fieldState.invalid}
-                  {...field}
-                />
-                {fieldState.error ? (
-                  <FieldError>{fieldState.error.message}</FieldError>
-                ) : null}
-              </Field>
-            )}
-          />
-
           <FormField
             control={form.control}
             name="currency"
@@ -237,7 +173,7 @@ function CreateDinnerFields({
         <TicketPhotoPicker
           pending={mutation.isPending}
           pendingLabel={scanning ? "Reading ticket…" : "Starting…"}
-          beforePick={() => nameReady() && requireSignIn()}
+          beforePick={requireSignIn}
           onFile={(file) => {
             if (!file) return
             void form.handleSubmit((values) => start(values, file))()

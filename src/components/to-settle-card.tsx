@@ -35,7 +35,6 @@ import {
 } from "@/lib/dinner-settle-all"
 import type { DinnerSettleLine, ReceiveItem } from "@/lib/dinner-settle-all"
 import { mergeHiddenRoomCodes } from "@/lib/hidden-rooms"
-import { recallMember } from "@/lib/member-storage"
 import { formatMoney } from "@/lib/settle"
 import { listRecentTrips } from "@/lib/recent-trips"
 import { roomKeys, roomQueryOptions } from "@/lib/room-query"
@@ -59,8 +58,8 @@ function readCandidates(
   )
   const out: Candidate[] = []
   for (const code of codes) {
-    // The account's own seat first, so a new device still sees what it owes.
-    const memberId = seatByCode.get(code) ?? recallMember(code)
+    // The account's own seat: what it owes is the same on every device.
+    const memberId = seatByCode.get(code)
     if (memberId) out.push({ code, memberId })
   }
   return out

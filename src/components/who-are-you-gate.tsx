@@ -20,13 +20,13 @@ function WhoAreYouGate({
     >
       <SiteLogo />
       <h1 className="mt-5 font-display text-[34px] leading-tight font-bold tracking-tight">
-        Who are you?
+        Join this
       </h1>
       <p className="mt-1 text-[15px] leading-snug text-muted-foreground">
         You&rsquo;re in{" "}
         <span className="font-medium text-foreground">{roomName}</span> (
-        <span className="font-display tracking-widest">{roomCode}</span>).
-        Pick your name to continue on this device — no account needed.
+        <span className="font-display tracking-widest">{roomCode}</span>). Pick
+        your name if someone already added you.
       </p>
 
       <div className="mt-6">

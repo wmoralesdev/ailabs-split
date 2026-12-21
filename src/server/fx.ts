@@ -1,4 +1,6 @@
 import { createServerFn } from "@tanstack/react-start"
+
+import { signedIn } from "@/server/signed-in"
 import { getRequestHeader } from "@tanstack/react-start/server"
 import { z } from "zod"
 
@@ -73,6 +75,7 @@ async function withTimeout<T>(
  * Rates are units of quote per 1 unit of base — matches room.fxRates.
  */
 export const fetchFxRates = createServerFn({ method: "GET" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(fetchFxRatesSchema, data))
   .handler(async ({ data }): Promise<FxRatesResult> => {
     assertRateLimit(`fx:${clientIp()}`, {

@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 
 import { HouseRowBalance } from "@/components/house/house-row-balance"
-import { RoomListRow, RoomListSection, RoomRowTime } from "@/components/room-list"
+import {
+  RoomListRow,
+  RoomListSection,
+  RoomRowTime,
+} from "@/components/room-list"
 import { mergeHiddenRoomCodes } from "@/lib/hidden-rooms"
-import { recallMember } from "@/lib/member-storage"
 import { formatRecentTripOpened, listRecentTrips } from "@/lib/recent-trips"
 import { parseRoomKind } from "@/lib/room-kind"
 import { getHouseRowBalances } from "@/server/houses"
@@ -58,7 +61,7 @@ export function RecentTripsList({
       if (parseRoomKind(trip.kind ?? "TRIP") !== "HOUSEHOLD") continue
       const ownedRoom = yoursByCode.get(trip.code)
       if (ownedRoom && ownedRoom.balanceCents !== undefined) continue
-      const memberId = recallMember(trip.code)
+      const memberId = ownedRoom?.memberId
       if (!memberId) continue
       items.push({ code: trip.code, memberId })
     }

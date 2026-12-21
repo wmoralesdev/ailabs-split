@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Navigate,
   createFileRoute,
+  redirect,
   useBlocker,
   useNavigate,
 } from "@tanstack/react-router"
@@ -24,7 +25,6 @@ import {
   saveBillDraft,
 } from "@/lib/bill-draft"
 import type { BillDraft, BillDraftPerson } from "@/lib/bill-draft"
-import { rememberMember } from "@/lib/member-storage"
 import { markInstallEligible } from "@/lib/pwa-install"
 import { compressTicketNow, startPendingDinnerScan } from "@/lib/ticket-scan"
 import { createBill } from "@/server/rooms"
@@ -32,6 +32,10 @@ import type { CreatedBillDto } from "@/server/rooms"
 
 /** A bill typed by hand: nothing is created until the first save or scan. */
 export const Route = createFileRoute("/bill/new")({
+  // Signed out, /new shows the splash; a draft bill needs an account.
+  beforeLoad: ({ context }) => {
+    if (!context.userId) throw redirect({ to: "/new" })
+  },
   component: NewBillPage,
 })
 
@@ -169,7 +173,6 @@ function DraftBillEditor({ initial }: { initial: BillDraft }) {
     })
     leaving.current = true
     clearBillDraft()
-    rememberMember(created.room.code, created.creatorMemberId)
     markInstallEligible()
     return created
   }

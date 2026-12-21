@@ -38,21 +38,17 @@ import { invitesFor, parsePeopleDraft } from "@/lib/people-draft"
 import type { PersonInvite } from "@/lib/people-draft"
 import { useEmailInvites } from "@/lib/use-contacts"
 import { formatFxRate } from "@/lib/format-fx-rate"
-import { nextCreatorName } from "@/lib/clerk-display-name"
 import {
   getLastCurrency,
   getLastKind,
-  getLastName,
   rememberCurrency,
   mergeNames,
   rememberKind,
-  rememberName,
 } from "@/lib/landing-prefs"
 import type { LandingKind } from "@/lib/landing-prefs"
 import { openAuthModal } from "@/lib/auth-modal"
 import { householdRooms } from "@/lib/preferred-house"
 import { parseRoomKind, roomKindNoun } from "@/lib/room-kind"
-import { rememberMember } from "@/lib/member-storage"
 import { useSignedInUserId } from "@/lib/use-auth-user"
 import { markInstallEligible } from "@/lib/pwa-install"
 import { CURRENCY_OPTIONS } from "@/lib/room-code"
@@ -87,11 +83,6 @@ export const Route = createFileRoute("/new")({
 
 const createSchema = z.object({
   name: z.string().trim().min(1, "Name your trip").max(60, "Name is too long"),
-  creatorName: z
-    .string()
-    .trim()
-    .min(1, "Write your name")
-    .max(40, "Name is too long"),
   baseCurrency: z.string().min(3),
 })
 type CreateValues = z.infer<typeof createSchema>
@@ -351,27 +342,13 @@ function CreateFormFields({
     resolver: zodResolver(createSchema),
     defaultValues: {
       name: "",
-      creatorName: displayName,
       baseCurrency: "USD",
     },
   })
-  const nameEdited = Boolean(form.formState.dirtyFields.creatorName)
   useEffect(() => {
     const last = getLastCurrency()
     if (last) form.setValue("baseCurrency", last)
   }, [form])
-  useEffect(() => {
-    if (nameEdited) return
-    const next = nextCreatorName({
-      clerkName: displayName,
-      lastName: getLastName(),
-    })
-    if (!next || form.getValues("creatorName") === next) return
-    form.setValue("creatorName", next, {
-      shouldDirty: false,
-      shouldValidate: false,
-    })
-  }, [displayName, form, nameEdited])
   const baseCurrency = form.watch("baseCurrency")
 
   const [members, setMembers] = useState<string[]>([])
@@ -474,11 +451,10 @@ function CreateFormFields({
   }
 
   function onSubmit(values: CreateValues) {
-    const typed = parsePeopleDraft(memberDraft, [
-      values.creatorName,
-      ...members,
-    ])
-    const unique = mergeNames([values.creatorName, ...members], "")
+    // The account's name leads; the server uses it as the creator's seat.
+    const me = displayName.trim() || "Me"
+    const typed = parsePeopleDraft(memberDraft, [me, ...members])
+    const unique = mergeNames([me, ...members], "")
     unique.push(...typed.names)
     const emails = { ...memberEmails }
     for (const row of typed.invites) emails[row.name.toLowerCase()] = row.email
@@ -498,7 +474,6 @@ function CreateFormFields({
       }
     }
 
-    rememberName(values.creatorName.trim())
     rememberCurrency(values.baseCurrency)
     mutation.mutate({
       name: values.name.trim(),
@@ -533,29 +508,11 @@ function CreateFormFields({
             )}
           />
 
-          <FormField
-            control={form.control}
-            name="creatorName"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Your name</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder="Ana"
-                    autoComplete="given-name"
-                    enterKeyHint="next"
-                    {...field}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
           <NameListInput
             id="trip-members"
             label="Who else is going"
             names={members}
+            fixed={displayName.trim() ? [displayName.trim()] : []}
             draft={memberDraft}
             onNamesChange={(next) => {
               setMembers(next)
@@ -723,7 +680,11 @@ function JoinForm({
         toast.error("Room not found")
         return
       }
-      if (parseRoomKind(found.kind) === "HOUSEHOLD") {
+      // A house has its own join screen; a seat this account has is a way in.
+      if (
+        parseRoomKind(found.kind) === "HOUSEHOLD" ||
+        found.members.some((member) => member.mine)
+      ) {
         void navigate({ to: "/r/$code", params: { code: found.code } })
         return
       }
@@ -758,10 +719,9 @@ function JoinForm({
     setError(null)
     setPending(true)
     try {
-      const claimed = await claimMemberById({
+      await claimMemberById({
         data: { code: room.code, memberId },
       })
-      rememberMember(room.code, claimed.memberId)
       markInstallEligible()
       toast.success(`Joined ${room.name}`)
       await navigate({ to: "/r/$code", params: { code: room.code } })
@@ -772,15 +732,12 @@ function JoinForm({
     }
   }
 
-  async function claimName(name: string) {
+  async function joinAsNew() {
     if (!room) return
     setError(null)
     setPending(true)
     try {
-      const result = await joinRoom({
-        data: { code: room.code, memberName: name },
-      })
-      rememberMember(result.room.code, result.memberId)
+      const result = await joinRoom({ data: { code: room.code } })
       markInstallEligible()
       toast.success(`Joined ${result.room.name}`)
       await navigate({ to: "/r/$code", params: { code: result.room.code } })
@@ -811,7 +768,7 @@ function JoinForm({
           pending={pending}
           error={error}
           onPickExisting={(id) => void pickExisting(id)}
-          onClaimName={(name) => void claimName(name)}
+          onJoinAsNew={() => void joinAsNew()}
         />
 
         <button

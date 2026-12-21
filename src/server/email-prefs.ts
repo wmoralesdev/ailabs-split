@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start"
 
+import { signedIn } from "@/server/signed-in"
+
 import {
   resolveEmailPrefs,
   saveEmailPrefsSchema,
@@ -25,8 +27,9 @@ async function requireUser(): Promise<string> {
   return userId
 }
 
-export const getEmailSettings = createServerFn({ method: "GET" }).handler(
-  async (): Promise<EmailSettingsDto> => {
+export const getEmailSettings = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async (): Promise<EmailSettingsDto> => {
     const userId = await requireUser()
     // A strict read: showing defaults after a failed read would let the next
     // toggle overwrite real choices.
@@ -39,10 +42,10 @@ export const getEmailSettings = createServerFn({ method: "GET" }).handler(
       address,
       sending: emailConfigured(),
     }
-  }
-)
+  })
 
 export const saveEmailPrefs = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => {
     const result = saveEmailPrefsSchema.safeParse(data)
     if (!result.success) {

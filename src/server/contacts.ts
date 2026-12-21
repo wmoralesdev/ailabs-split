@@ -1,4 +1,6 @@
 import { createServerFn } from "@tanstack/react-start"
+
+import { signedIn } from "@/server/signed-in"
 import type { ZodType } from "zod"
 
 import { contactEmails } from "@/lib/contact-search"
@@ -41,8 +43,9 @@ function toDto(row: {
 }
 
 /** The signed-in person's own contacts. Empty when signed out. */
-export const listContacts = createServerFn({ method: "GET" }).handler(
-  async (): Promise<ContactDto[]> => {
+export const listContacts = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async (): Promise<ContactDto[]> => {
     const userId = await getAuthUserId()
     if (!userId) return []
     const rows = await prisma.contact.findMany({
@@ -51,11 +54,11 @@ export const listContacts = createServerFn({ method: "GET" }).handler(
       take: 500,
     })
     return rows.map(toDto)
-  }
-)
+  })
 
 /** Add a contact by hand, or edit one. */
 export const saveContact = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(saveContactSchema, data))
   .handler(async ({ data }): Promise<ContactDto> => {
     const userId = await requireUser()
@@ -112,6 +115,7 @@ export const saveContact = createServerFn({ method: "POST" })
   })
 
 export const deleteContact = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(deleteContactSchema, data))
   .handler(async ({ data }): Promise<{ id: string }> => {
     const userId = await requireUser()

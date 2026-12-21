@@ -1,8 +1,15 @@
 import { createServerFn } from "@tanstack/react-start"
+
+import { signedIn } from "@/server/signed-in"
 import { getRequestHeader } from "@tanstack/react-start/server"
 import type { ZodType } from "zod"
 
-import { getAuthUserId } from "@/server/auth-user.server"
+import {
+  accountSeatName,
+  assertSeatInRoom,
+  freeSeatName,
+  getAuthUserId,
+} from "@/server/auth-user.server"
 import {
   itemizedExpenseShares,
   syncItemizedCheck,
@@ -506,6 +513,14 @@ async function loadRoomByCode(
 
   const viewerUserId = await getAuthUserId()
   const access = viewerAccess(room, viewerUserId)
+  // Trips and bills: whose personal expenses show comes from the account,
+  // never from an id the browser sends.
+  const viewerSeatId =
+    parseRoomKind(room.kind) === "HOUSEHOLD"
+      ? viewerMemberId
+      : (room.members.find(
+          (member) => viewerUserId && member.userId === viewerUserId
+        )?.id ?? null)
   const seatUserIds = room.members.flatMap((member) =>
     member.userId ? [member.userId] : []
   )
@@ -569,7 +584,7 @@ async function loadRoomByCode(
     // Include others' personal expenses (redacted) so bank FX calibration can
     // use them; home/settle UIs hide redacted rows from the main lists.
     expenses: room.expenses.map((expense) =>
-      expenseToDto(expense, room.currency, viewerMemberId)
+      expenseToDto(expense, room.currency, viewerSeatId)
     ),
     settlements: room.settlements.map(settlementToDto),
     checks: room.checks.map(checkToDto),
@@ -577,25 +592,24 @@ async function loadRoomByCode(
   }
 }
 
-/** One seat per signed-in person in a room, so their pay profile shows here. */
-async function linkSeatToUser(
-  roomId: string,
-  memberId: string,
-  userId: string | null
-): Promise<void> {
-  if (!userId) return
-  const taken = await prisma.member.count({ where: { roomId, userId } })
-  if (taken > 0) return
-  const updated = await prisma.member.updateMany({
-    where: { id: memberId, userId: null },
-    data: { userId },
-  })
-  if (updated.count > 0) await rememberJoiner({ memberId, userId })
+/** The account's name first, then everyone else once, none sharing it. */
+function withCreatorName(creator: string, others: string[]): string[] {
+  const names = [creator]
+  for (const raw of others) {
+    const name = raw.trim()
+    if (!name) continue
+    if (names.some((taken) => taken.toLowerCase() === name.toLowerCase())) {
+      continue
+    }
+    names.push(name)
+  }
+  return names
 }
 
 export const createRoom = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(createRoomSchema, data))
-  .handler(async ({ data }): Promise<RoomDto> => {
+  .handler(async ({ data, context }): Promise<RoomDto> => {
     limitWrites("create-room")
     const kind = parseRoomKind(data.kind)
     let currencies: string[]
@@ -616,7 +630,11 @@ export const createRoom = createServerFn({ method: "POST" })
         throw new Error(`Unknown room kind: ${String(_never)}`)
       }
     }
-    const ownerUserId = await getAuthUserId()
+    const ownerUserId = context.userId
+    const memberNames = withCreatorName(
+      await accountSeatName(),
+      data.memberNames.slice(1)
+    )
 
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const code = generateRoomCode(7)
@@ -631,7 +649,7 @@ export const createRoom = createServerFn({ method: "POST" })
             fxRates,
             ...(ownerUserId ? { ownerUserId } : {}),
             members: {
-              create: data.memberNames.map((memberName, index) => ({
+              create: memberNames.map((memberName, index) => ({
                 name: memberName,
                 // The creator's seat carries their pay profile into this room.
                 ...(index === 0 && ownerUserId ? { userId: ownerUserId } : {}),
@@ -677,10 +695,19 @@ export type CreatedBillDto = {
  * when there are items. One transaction, so a failed save leaves no empty bill.
  */
 export const createBill = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(createBillSchema, data))
-  .handler(async ({ data }): Promise<CreatedBillDto> => {
+  .handler(async ({ data, context }): Promise<CreatedBillDto> => {
     limitWrites("create-bill")
-    const ownerUserId = await getAuthUserId()
+    const ownerUserId = context.userId
+    const creatorName = await accountSeatName()
+    const otherNames = new Set<string>()
+    const people = data.people.map((person, index) => {
+      if (index === 0) return { ...person, name: creatorName }
+      const name = freeSeatName(person.name, [creatorName, ...otherNames])
+      otherNames.add(name)
+      return { ...person, name }
+    })
     const name = data.name.slice(0, 60)
 
     for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -700,7 +727,7 @@ export const createBill = createServerFn({ method: "POST" })
           })
           const realId = new Map<string, string>()
           const seats: Array<{ id: string; name: string }> = []
-          for (const [index, person] of data.people.entries()) {
+          for (const [index, person] of people.entries()) {
             const member = await tx.member.create({
               data: {
                 roomId: room.id,
@@ -713,7 +740,7 @@ export const createBill = createServerFn({ method: "POST" })
             realId.set(person.draftId, member.id)
             if (index > 0) seats.push(member)
           }
-          const creatorMemberId = realId.get(data.people[0].draftId)!
+          const creatorMemberId = realId.get(people[0].draftId)!
           const paidById = realId.get(data.paidByDraftId)!
 
           if (data.payload) {
@@ -796,61 +823,57 @@ export const createBill = createServerFn({ method: "POST" })
   })
 
 export const getRoomByCode = createServerFn({ method: "GET" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(getRoomByCodeSchema, data))
   .handler(async ({ data }): Promise<RoomDto | null> => {
     return await loadRoomByCode(data.code, data.viewerMemberId)
   })
 
+/**
+ * "I'm not on the list": a new seat named after the account. Someone who
+ * already has a seat here gets that one back instead of a second.
+ */
 export const joinRoom = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(joinRoomSchema, data))
-  .handler(async ({ data }): Promise<{ room: RoomDto; memberId: string }> => {
-    limitWrites("join-room")
-    const existing = await loadRoomByCode(data.code)
-    if (!existing) {
-      throw new Error("Trip not found")
-    }
-    assertNotHousehold(existing.kind)
+  .handler(
+    async ({ data, context }): Promise<{ room: RoomDto; memberId: string }> => {
+      limitWrites("join-room")
+      const userId = context.userId
+      const existing = await prisma.room.findUnique({
+        where: { code: data.code },
+        include: {
+          members: { select: { id: true, name: true, userId: true } },
+        },
+      })
+      if (!existing) throw new Error("Trip not found")
+      assertNotHousehold(existing.kind)
 
-    const match = existing.members.find(
-      (member) => member.name.toLowerCase() === data.memberName.toLowerCase()
-    )
-    const authUserId = await getAuthUserId()
-    if (match) {
-      await linkSeatToUser(existing.id, match.id, authUserId)
-      const room = await loadRoomByCode(data.code, match.id)
+      const mine = existing.members.find((member) => member.userId === userId)
+      let memberId = mine?.id
+      if (!memberId) {
+        const joined = await prisma.member.create({
+          data: {
+            roomId: existing.id,
+            name: freeSeatName(
+              await accountSeatName(),
+              existing.members.map((member) => member.name)
+            ),
+            userId,
+          },
+        })
+        await rememberJoiner({ memberId: joined.id, userId })
+        memberId = joined.id
+      }
+      const room = await loadRoomByCode(data.code)
       if (!room) throw new Error("Trip not found")
-      return { room, memberId: match.id }
+      return { room, memberId }
     }
-
-    const seatTaken =
-      authUserId != null &&
-      (await prisma.member.count({
-        where: { roomId: existing.id, userId: authUserId },
-      })) > 0
-    const joined = await prisma.member.create({
-      data: {
-        roomId: existing.id,
-        name: data.memberName,
-        ...(authUserId && !seatTaken ? { userId: authUserId } : {}),
-      },
-    })
-    if (joined.userId) {
-      await rememberJoiner({ memberId: joined.id, userId: joined.userId })
-    }
-
-    const roomAnon = await loadRoomByCode(data.code)
-    if (!roomAnon) throw new Error("Trip not found")
-    const created = roomAnon.members.find(
-      (member) => member.name.toLowerCase() === data.memberName.toLowerCase()
-    )
-    if (!created) throw new Error("Could not claim member")
-    const room = await loadRoomByCode(data.code, created.id)
-    if (!room) throw new Error("Trip not found")
-    return { room, memberId: created.id }
-  })
+  )
 
 /** Add people to a room by name. Used by dinner hosts before guests join. */
 export const addRoomMembers = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(addRoomMembersSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("add-members")
@@ -859,6 +882,7 @@ export const addRoomMembers = createServerFn({ method: "POST" })
       include: { members: true },
     })
     if (!room) throw new Error("Room not found")
+    await assertSeatInRoom(room)
     assertNotHousehold(room.kind)
     const authUserId = await getAuthUserId()
     assertHostDinnerEdit(room, authUserId)
@@ -893,6 +917,7 @@ export const addRoomMembers = createServerFn({ method: "POST" })
 
 /** Rename a guest on the dinner bill. Join-by-code still matches the new name. */
 export const renameRoomMember = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(renameRoomMemberSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("rename-member")
@@ -901,6 +926,7 @@ export const renameRoomMember = createServerFn({ method: "POST" })
       include: { members: true },
     })
     if (!room) throw new Error("Room not found")
+    await assertSeatInRoom(room)
     assertNotHousehold(room.kind)
     assertHostDinnerEdit(room, await getAuthUserId())
     const member = room.members.find((entry) => entry.id === data.memberId)
@@ -927,6 +953,7 @@ export const renameRoomMember = createServerFn({ method: "POST" })
  * Confirmed bills, payers, and open payments are blocked with a reason.
  */
 export const removeRoomMember = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(removeRoomMemberSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("remove-member")
@@ -940,6 +967,7 @@ export const removeRoomMember = createServerFn({ method: "POST" })
       },
     })
     if (!room) throw new Error("Room not found")
+    await assertSeatInRoom(room)
     assertNotHousehold(room.kind)
     assertHostDinnerEdit(room, await getAuthUserId())
     if (room.members.length <= 1) {
@@ -996,6 +1024,7 @@ export const removeRoomMember = createServerFn({ method: "POST" })
 
 /** Dinner title: host only once a creator exists. Scan-first create still names it from the ticket. */
 export const renameRoom = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(renameRoomSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("rename-room")
@@ -1004,6 +1033,7 @@ export const renameRoom = createServerFn({ method: "POST" })
       select: { id: true, kind: true, ownerUserId: true },
     })
     if (!room) throw new Error("Room not found")
+    await assertSeatInRoom(room)
     await assertCanRenameRoom(room, await getAuthUserId())
     await prisma.room.update({
       where: { code: data.code },
@@ -1020,27 +1050,53 @@ export const renameRoom = createServerFn({ method: "POST" })
     return loaded
   })
 
+/**
+ * "That's me": tie this account to a seat someone added by name. Taking a
+ * new seat lets go of the one this account had in the same room.
+ */
 export const claimMemberById = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(claimMemberSchema, data))
-  .handler(async ({ data }): Promise<{ memberId: string; name: string }> => {
-    const room = await prisma.room.findUnique({
-      where: { code: data.code },
-      include: { members: true },
-    })
-    if (!room) throw new Error("Trip not found")
-    assertNotHousehold(room.kind)
-    const member = room.members.find((entry) => entry.id === data.memberId)
-    if (!member) throw new Error("Member not found in this trip")
-    // Signed in: tie the seat to the account so the trip shows on Home anywhere.
-    await linkSeatToUser(room.id, member.id, await getAuthUserId())
-    return { memberId: member.id, name: member.name }
-  })
+  .handler(
+    async ({ data, context }): Promise<{ memberId: string; name: string }> => {
+      limitWrites("claim-member")
+      const userId = context.userId
+      const room = await prisma.room.findUnique({
+        where: { code: data.code },
+        include: { members: true },
+      })
+      if (!room) throw new Error("Trip not found")
+      assertNotHousehold(room.kind)
+      const member = room.members.find((entry) => entry.id === data.memberId)
+      if (!member) throw new Error("Member not found in this trip")
+      if (member.userId === userId) {
+        return { memberId: member.id, name: member.name }
+      }
+      if (member.userId) throw new Error("Someone else already took this name")
+
+      const linked = await prisma.$transaction(async (tx) => {
+        await tx.member.updateMany({
+          where: { roomId: room.id, userId },
+          data: { userId: null },
+        })
+        return tx.member.updateMany({
+          where: { id: member.id, userId: null },
+          data: { userId },
+        })
+      })
+      if (linked.count === 0)
+        throw new Error("Someone else already took this name")
+      await rememberJoiner({ memberId: member.id, userId })
+      return { memberId: member.id, name: member.name }
+    }
+  )
 
 /**
  * "That's not me": untie the signed-in account from its seat in a trip or
  * bill, so picking another person can link that one instead.
  */
 export const releaseMySeat = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(claimMemberSchema, data))
   .handler(async ({ data }): Promise<{ released: boolean }> => {
     const userId = await getAuthUserId()
@@ -1059,6 +1115,7 @@ export const releaseMySeat = createServerFn({ method: "POST" })
   })
 
 export const addExpense = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(addExpenseSchema, data))
   .handler(async ({ data }): Promise<ExpenseDto> => {
     limitWrites("add-expense")
@@ -1067,6 +1124,7 @@ export const addExpense = createServerFn({ method: "POST" })
       include: { members: true },
     })
     if (!room) throw new Error("Trip not found")
+    await assertSeatInRoom(room)
     refuseHouseholdThenDinner(room.kind, "Charges are added from the bill")
 
     const memberIds = new Set(room.members.map((member) => member.id))
@@ -1147,6 +1205,7 @@ export const addExpense = createServerFn({ method: "POST" })
   })
 
 export const updateExpense = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(updateExpenseSchema, data))
   .handler(async ({ data }): Promise<ExpenseDto> => {
     limitWrites("update-expense")
@@ -1155,6 +1214,7 @@ export const updateExpense = createServerFn({ method: "POST" })
       include: { members: true },
     })
     if (!room) throw new Error("Trip not found")
+    await assertSeatInRoom(room)
     refuseHouseholdThenDinner(room.kind, "Charges are edited from the bill")
 
     const existing = await prisma.expense.findFirst({
@@ -1228,14 +1288,16 @@ export const updateExpense = createServerFn({ method: "POST" })
   })
 
 export const deleteExpense = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(deleteExpenseSchema, data))
   .handler(async ({ data }): Promise<{ expenseId: string }> => {
     limitWrites("delete-expense")
     const room = await prisma.room.findUnique({
       where: { code: data.code },
-      select: { id: true, kind: true },
+      select: { id: true, kind: true, ownerUserId: true },
     })
     if (!room) throw new Error("Trip not found")
+    await assertSeatInRoom(room)
     refuseHouseholdThenDinner(room.kind, "Charges are deleted from the bill")
 
     const existing = await prisma.expense.findFirst({
@@ -1253,14 +1315,16 @@ export const deleteExpense = createServerFn({ method: "POST" })
 
 /** Persist a manual drag-to-reorder so every trip member sees the same order. */
 export const reorderExpenses = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(reorderExpensesSchema, data))
   .handler(async ({ data }): Promise<{ expenseIds: string[] }> => {
     limitWrites("reorder-expenses")
     const room = await prisma.room.findUnique({
       where: { code: data.code },
-      select: { id: true, kind: true },
+      select: { id: true, kind: true, ownerUserId: true },
     })
     if (!room) throw new Error("Trip not found")
+    await assertSeatInRoom(room)
     refuseHouseholdThenDinner(room.kind, "Bills do not reorder trip expenses")
 
     const roomExpenses = await prisma.expense.findMany({
@@ -1301,6 +1365,7 @@ export const reorderExpenses = createServerFn({ method: "POST" })
   })
 
 export const recordSettlement = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(recordSettlementSchema, data))
   .handler(async ({ data }): Promise<SettlementDto> => {
     limitWrites("record-settlement")
@@ -1309,6 +1374,7 @@ export const recordSettlement = createServerFn({ method: "POST" })
       include: { members: true },
     })
     if (!room) throw new Error("Trip not found")
+    await assertSeatInRoom(room)
     assertNotHousehold(room.kind)
     if (data.fromMemberId === data.toMemberId) {
       throw new Error("Settlement needs two different members")
@@ -1361,6 +1427,7 @@ export const recordSettlement = createServerFn({ method: "POST" })
   })
 
 export const recordSettlements = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(recordSettlementsSchema, data))
   .handler(async ({ data }): Promise<RecordedSettlementDto[]> => {
     limitWrites("record-settlement")
@@ -1385,6 +1452,7 @@ export const recordSettlements = createServerFn({ method: "POST" })
           include: { members: true },
         })
         if (!room) throw new Error("Trip not found")
+        await assertSeatInRoom(room)
         assertNotHousehold(room.kind)
         const memberIds = new Set(room.members.map((member) => member.id))
         if (
@@ -1433,6 +1501,7 @@ export const recordSettlements = createServerFn({ method: "POST" })
   })
 
 export const getSettlementProof = createServerFn({ method: "GET" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(getSettlementProofSchema, data))
   .handler(async ({ data }): Promise<SettlementProofDto | null> => {
     assertRateLimit(`proof:ip:${clientIp()}`, {
@@ -1442,9 +1511,10 @@ export const getSettlementProof = createServerFn({ method: "GET" })
     })
     const room = await prisma.room.findUnique({
       where: { code: data.code },
-      select: { id: true },
+      select: { id: true, ownerUserId: true },
     })
     if (!room) throw new Error("Trip not found")
+    await assertSeatInRoom(room)
 
     const settlement = await prisma.settlement.findFirst({
       where: { id: data.settlementId, roomId: room.id },
@@ -1462,14 +1532,16 @@ export const getSettlementProof = createServerFn({ method: "GET" })
   })
 
 export const deleteSettlement = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(deleteSettlementSchema, data))
   .handler(async ({ data }): Promise<{ settlementId: string }> => {
     limitWrites("delete-settlement")
     const room = await prisma.room.findUnique({
       where: { code: data.code },
-      select: { id: true, kind: true },
+      select: { id: true, kind: true, ownerUserId: true },
     })
     if (!room) throw new Error("Trip not found")
+    await assertSeatInRoom(room)
     assertNotHousehold(room.kind)
 
     const existing = await prisma.settlement.findFirst({
@@ -1483,6 +1555,7 @@ export const deleteSettlement = createServerFn({ method: "POST" })
   })
 
 export const deleteSettlements = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(deleteSettlementsSchema, data))
   .handler(
     async ({
@@ -1493,9 +1566,10 @@ export const deleteSettlements = createServerFn({ method: "POST" })
         for (const item of data.items) {
           const room = await tx.room.findUnique({
             where: { code: item.code },
-            select: { id: true, kind: true },
+            select: { id: true, kind: true, ownerUserId: true },
           })
           if (!room) throw new Error("Trip not found")
+          await assertSeatInRoom(room)
           assertNotHousehold(room.kind)
           const existing = await tx.settlement.findFirst({
             where: { id: item.settlementId, roomId: room.id },
@@ -1510,14 +1584,16 @@ export const deleteSettlements = createServerFn({ method: "POST" })
   )
 
 export const calibrateRoomFx = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(calibrateRoomFxSchema, data))
   .handler(async ({ data }): Promise<RoomDto> => {
     limitWrites("calibrate-room-fx")
     const room = await prisma.room.findUnique({
       where: { code: data.code },
-      select: { id: true, kind: true },
+      select: { id: true, kind: true, ownerUserId: true },
     })
     if (!room) throw new Error("Trip not found")
+    await assertSeatInRoom(room)
     assertNotHousehold(room.kind)
 
     const samples: FxCalibrationSample[] = data.samples.map((sample) => {
@@ -1543,8 +1619,9 @@ export const calibrateRoomFx = createServerFn({ method: "POST" })
     return updated
   })
 
-export const listMyRooms = createServerFn({ method: "GET" }).handler(
-  async (): Promise<OwnedRoomDto[]> => {
+export const listMyRooms = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async (): Promise<OwnedRoomDto[]> => {
     const userId = await getAuthUserId()
     if (!userId) return []
     // Seats invited with this account's email become theirs on first Home load.
@@ -1638,11 +1715,11 @@ export const listMyRooms = createServerFn({ method: "GET" }).handler(
         ),
       }
     })
-  }
-)
+  })
 
-export const listHiddenRoomCodes = createServerFn({ method: "GET" }).handler(
-  async (): Promise<string[]> => {
+export const listHiddenRoomCodes = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async (): Promise<string[]> => {
     const userId = await getAuthUserId()
     if (!userId) return []
     const rows = await prisma.roomHide.findMany({
@@ -1650,10 +1727,10 @@ export const listHiddenRoomCodes = createServerFn({ method: "GET" }).handler(
       select: { room: { select: { code: true } } },
     })
     return rows.map((row) => row.room.code)
-  }
-)
+  })
 
 export const hideRoom = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(hideRoomSchema, data))
   .handler(async ({ data }): Promise<{ code: string }> => {
     limitWrites("hide-room")
@@ -1675,6 +1752,7 @@ export const hideRoom = createServerFn({ method: "POST" })
   })
 
 export const deleteRoom = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(deleteRoomSchema, data))
   .handler(async ({ data }): Promise<{ code: string }> => {
     limitWrites("delete-room")

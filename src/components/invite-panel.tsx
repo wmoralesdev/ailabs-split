@@ -6,7 +6,6 @@ import { toast } from "sonner"
 import { EmailInviteSection } from "@/components/email-invite-section"
 import { Button } from "@/components/ui/button"
 import { copyText, shareOrCopyInvite } from "@/lib/invite-link"
-import { memberLink } from "@/lib/member-storage"
 import { parseRoomKind, roomKindNoun } from "@/lib/room-kind"
 import type { RoomKind } from "@/lib/room-kind"
 import type { RoomMemberDto } from "@/server/rooms"
@@ -27,22 +26,18 @@ function joinHint(kind: RoomKind): string {
 
 /**
  * The room's sharing, inline on its People tab: the code and link for the
- * group, email invites, and apart, the viewer's own link to reopen their
- * seat on another device.
+ * group and email invites.
  */
 export function InvitePanel({
   code,
   name,
   kind,
-  meName,
   members,
   viewerMemberId,
 }: {
   code: string
   name: string
   kind: RoomKind
-  /** The viewer's seat name; adds "Copy my link" for trips and bills. */
-  meName?: string | null
   /** Room seats; adds "Invite by email" for those not on Split yet. */
   members?: readonly RoomMemberDto[]
   /** House actor seat, sent with invites for permission checks. */
@@ -51,9 +46,9 @@ export function InvitePanel({
   const parsed = parseRoomKind(kind)
   const noun = roomKindNoun(parsed)
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState<"code" | "link" | null>(null)
+  const [copied, setCopied] = useState<"code" | null>(null)
 
-  function flash(which: "code" | "link") {
+  function flash(which: "code") {
     setCopied(which)
     window.setTimeout(() => setCopied(null), 1500)
   }
@@ -74,13 +69,6 @@ export function InvitePanel({
   async function onCopyCode() {
     await copyText(code)
     flash("code")
-  }
-
-  async function onCopyMyLink() {
-    if (!meName) return
-    await copyText(memberLink(code, meName))
-    flash("link")
-    toast.success("Your link is copied")
   }
 
   return (
@@ -128,22 +116,6 @@ export function InvitePanel({
           viewerMemberId={viewerMemberId}
           allowNew={parsed !== "HOUSEHOLD"}
         />
-      ) : null}
-
-      {meName ? (
-        <div className="mt-5 px-1">
-          <p className="text-[15px] font-medium">On another device</p>
-          <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">
-            Your own link opens this {noun} as {meName}. Keep it to yourself.
-          </p>
-          <button
-            type="button"
-            className="text-action text-[15px]"
-            onClick={() => void onCopyMyLink()}
-          >
-            {copied === "link" ? "Copied" : "Copy my link"}
-          </button>
-        </div>
       ) : null}
     </section>
   )

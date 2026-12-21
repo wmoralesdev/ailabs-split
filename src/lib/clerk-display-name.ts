@@ -5,6 +5,7 @@ export type ClerkNameFields = {
   firstName?: string | null
   lastName?: string | null
   username?: string | null
+  primaryEmailAddress?: { emailAddress: string } | null
 }
 
 function nonempty(value: string | null | undefined): string | undefined {
@@ -18,9 +19,18 @@ function firstGivenName(value: string | null | undefined): string | undefined {
   return trimmed.split(/\s+/)[0]
 }
 
+/** "maria.lopez@x.com" → "Maria": an email-only account still gets a name. */
+function nameFromEmail(email: string | null | undefined): string | undefined {
+  const local = nonempty(email?.split("@")[0])
+  if (!local) return undefined
+  const first = local.split(/[._+-]+/).find(Boolean)
+  if (!first) return undefined
+  return first.charAt(0).toUpperCase() + first.slice(1)
+}
+
 /**
- * Clerk given name for "Your name": firstName, else first word of fullName,
- * else username. Last names stay out of the split nickname.
+ * The account's name in every room: firstName, else first word of fullName,
+ * else username, else the email's first word. Last names stay out.
  */
 export function clerkDisplayName(
   user: ClerkNameFields | null | undefined
@@ -30,14 +40,7 @@ export function clerkDisplayName(
     nonempty(user.firstName) ??
     firstGivenName(user.fullName) ??
     nonempty(user.username) ??
+    nameFromEmail(user.primaryEmailAddress?.emailAddress) ??
     ""
   return name.slice(0, CREATOR_NAME_MAX)
-}
-
-/** Signed-in Clerk name wins over a remembered local name. Empty means leave the field. */
-export function nextCreatorName(input: {
-  clerkName: string
-  lastName: string
-}): string {
-  return input.clerkName.trim() || input.lastName.trim()
 }

@@ -1,4 +1,6 @@
 import { createServerFn } from "@tanstack/react-start"
+
+import { signedIn } from "@/server/signed-in"
 import type { ZodType } from "zod"
 
 import { assertHostDinnerEdit } from "@/lib/dinner-bill"
@@ -24,15 +26,18 @@ function parseOrThrow<T>(schema: ZodType<T>, data: unknown): T {
 }
 
 /** Whether email invites can go out here. The UI hides email fields when not. */
-export const getInviteSettings = createServerFn({ method: "GET" }).handler(
-  async (): Promise<{ email: boolean }> => ({ email: emailConfigured() })
-)
+export const getInviteSettings = createServerFn({ method: "GET" })
+  .middleware([signedIn])
+  .handler(async (): Promise<{ email: boolean }> => ({
+    email: emailConfigured(),
+  }))
 
 /**
  * Email people already in a room (the Invite sheet). Only someone signed in
  * with a seat (or the owner) can invite; a seat gets one email per address.
  */
 export const inviteRoomMembers = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(inviteRoomMembersSchema, data))
   .handler(async ({ data }): Promise<{ outcomes: InviteOutcome[] }> => {
     const userId = await getAuthUserId()
@@ -77,6 +82,7 @@ export const inviteRoomMembers = createServerFn({ method: "POST" })
 
 /** Open an email link signed in: take that seat. */
 export const acceptInvite = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(acceptInviteSchema, data))
   .handler(async ({ data }): Promise<{ code: string; memberId: string }> => {
     const userId = await getAuthUserId()

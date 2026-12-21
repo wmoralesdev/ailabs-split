@@ -23,7 +23,7 @@ const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('split-the
 const SITE_ORIGIN = "https://split.ailabs.sv"
 const SITE_TITLE = "Split — bills and trips"
 const SITE_DESCRIPTION =
-  "Scan a ticket, tap who had what. Join with a code. Keep yours when you sign in."
+  "Scan a ticket, tap who had what. Join with a code. Everyone sees what they owe."
 const OG_IMAGE = `${SITE_ORIGIN}/og-image.png`
 const OG_ALT = "Split — scan a ticket, tap who had what"
 

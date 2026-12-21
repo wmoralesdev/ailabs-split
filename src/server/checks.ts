@@ -1,4 +1,6 @@
 import { createServerFn } from "@tanstack/react-start"
+
+import { signedIn } from "@/server/signed-in"
 import { getRequestHeader } from "@tanstack/react-start/server"
 import type { ZodType } from "zod"
 
@@ -14,7 +16,7 @@ import {
   revertCheckSchema,
   upsertCheckSchema,
 } from "@/lib/schemas"
-import { getAuthUserId } from "@/server/auth-user.server"
+import { assertSeatInRoom, getAuthUserId } from "@/server/auth-user.server"
 import { notifyBillReady } from "@/server/notifications.server"
 import { checkToDto } from "@/server/rooms"
 import type { CheckDto } from "@/server/rooms"
@@ -50,6 +52,7 @@ async function requireDinnerRoom(code: string) {
     include: { members: true },
   })
   if (!room) throw new Error("Room not found")
+  await assertSeatInRoom(room)
   const kind = parseRoomKind(room.kind)
   switch (kind) {
     case "DINNER":
@@ -160,6 +163,7 @@ async function materializeExpense(input: {
 }
 
 export const upsertCheck = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(upsertCheckSchema, data))
   .handler(async ({ data }): Promise<CheckDto> => {
     limitWrites("upsert-check")
@@ -252,6 +256,7 @@ export const upsertCheck = createServerFn({ method: "POST" })
   })
 
 export const confirmCheck = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(confirmCheckSchema, data))
   .handler(async ({ data }): Promise<CheckDto> => {
     limitWrites("confirm-check")
@@ -317,6 +322,7 @@ export const confirmCheck = createServerFn({ method: "POST" })
   })
 
 export const revertCheck = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(revertCheckSchema, data))
   .handler(async ({ data }): Promise<CheckDto> => {
     limitWrites("revert-check")
@@ -340,6 +346,7 @@ export const revertCheck = createServerFn({ method: "POST" })
   })
 
 export const deleteCheck = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(deleteCheckSchema, data))
   .handler(async ({ data }): Promise<{ checkId: string }> => {
     limitWrites("delete-check")

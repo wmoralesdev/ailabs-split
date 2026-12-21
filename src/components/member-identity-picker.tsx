@@ -1,20 +1,18 @@
-import { useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import type { RoomMemberDto } from "@/server/rooms"
 
 type MemberIdentityPickerProps = {
   members: RoomMemberDto[]
-  suggestedName?: string
   pending?: boolean
   error?: string | null
+  /** "That's me": a name someone added before this account joined. */
   onPickExisting: (memberId: string) => void
-  onClaimName: (name: string) => void
+  /** "I'm not on the list": a new seat with the account's name. */
+  onJoinAsNew: () => void
 }
 
 function initials(name: string): string {
@@ -28,24 +26,21 @@ function initials(name: string): string {
 
 function MemberIdentityPicker({
   members,
-  suggestedName = "",
   pending = false,
   error = null,
   onPickExisting,
-  onClaimName,
+  onJoinAsNew,
 }: MemberIdentityPickerProps) {
-  const [newName, setNewName] = useState(suggestedName)
-  const [mode, setMode] = useState<"pick" | "new">(
-    members.length > 0 ? "pick" : "new"
-  )
+  // A name tied to another account is theirs; only open ones can be taken.
+  const open = members.filter((member) => !member.linked)
 
   return (
     <div className="flex flex-col gap-2">
-      {mode === "pick" && members.length > 0 ? (
+      {open.length > 0 ? (
         <>
-          <p className="group-label">I&rsquo;m already in this trip</p>
+          <p className="group-label">Are you one of these?</p>
           <ul className="group-list">
-            {members.map((member) => (
+            {open.map((member) => (
               <li key={member.id}>
                 <button
                   type="button"
@@ -73,49 +68,22 @@ function MemberIdentityPicker({
           </ul>
           <button
             type="button"
-            className="text-action mt-1 text-[15px]"
-            onClick={() => setMode("new")}
+            className="text-action mt-3 self-center text-[15px] disabled:opacity-50"
+            disabled={pending}
+            onClick={onJoinAsNew}
           >
-            I&rsquo;m new — add my name
+            I&rsquo;m not on the list
           </button>
         </>
       ) : (
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            const trimmed = newName.trim()
-            if (!trimmed) return
-            onClaimName(trimmed)
-          }}
+        <Button
+          type="button"
+          className="cta-lg"
+          disabled={pending}
+          onClick={onJoinAsNew}
         >
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="claim-name">Your name</Label>
-            <Input
-              id="claim-name"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Walter"
-              required
-              autoFocus
-            />
-            <p className="text-[13px] leading-snug text-muted-foreground">
-              Matches an existing member (case-insensitive) or adds you.
-            </p>
-          </div>
-          <Button type="submit" disabled={pending || !newName.trim()}>
-            {pending ? "Continuing…" : "Continue"}
-          </Button>
-          {members.length > 0 ? (
-            <button
-              type="button"
-              className="text-action text-[15px]"
-              onClick={() => setMode("pick")}
-            >
-              Pick from the list instead
-            </button>
-          ) : null}
-        </form>
+          {pending ? "Joining…" : "Join"}
+        </Button>
       )}
 
       {error ? (

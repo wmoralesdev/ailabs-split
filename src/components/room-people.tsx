@@ -48,7 +48,6 @@ export function RoomPeople({
         code={room.code}
         name={room.name}
         kind={room.kind}
-        meName={me?.name}
         members={room.canEdit ? room.members : undefined}
       />
 

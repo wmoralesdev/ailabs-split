@@ -86,3 +86,41 @@ export async function getSignedInDisplayName(): Promise<string> {
     return ""
   }
 }
+
+/**
+ * Writes in a trip or bill need a seat tied to this account (or being the
+ * owner). Knowing the code is enough to look and pick a seat, not to change it.
+ */
+export async function assertSeatInRoom(room: {
+  id: string
+  ownerUserId: string | null
+}): Promise<string> {
+  const { prisma } = await import("@/lib/prisma")
+  const userId = await getAuthUserId()
+  if (!userId) throw new Error("Sign in to use Split")
+  if (room.ownerUserId === userId) return userId
+  const seats = await prisma.member.count({
+    where: { roomId: room.id, userId },
+  })
+  if (seats === 0) throw new Error("Pick your name in this first")
+  return userId
+}
+
+/** The name a new seat gets: always the account's, never typed on a form. */
+export async function accountSeatName(): Promise<string> {
+  return (await getSignedInDisplayName()) || "Me"
+}
+
+/**
+ * A name nobody in the room has yet: "Walter", then "Walter 2", "Walter 3".
+ * Two accounts with the same first name each keep their own seat.
+ */
+export function freeSeatName(base: string, taken: Iterable<string>): string {
+  const used = new Set(Array.from(taken, (name) => name.toLowerCase()))
+  if (!used.has(base.toLowerCase())) return base
+  for (let n = 2; n < 100; n += 1) {
+    const candidate = `${base.slice(0, 36)} ${n}`
+    if (!used.has(candidate.toLowerCase())) return candidate
+  }
+  return `${base.slice(0, 30)} ${Date.now() % 100000}`
+}

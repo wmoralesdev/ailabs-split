@@ -3,6 +3,7 @@ import {
   Link,
   Outlet,
   createFileRoute,
+  redirect,
   useNavigate,
 } from "@tanstack/react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -17,11 +18,6 @@ import { HouseRoomLayout } from "@/components/house/house-room-layout"
 import { WhoAreYouGate } from "@/components/who-are-you-gate"
 import { parseRoomKind } from "@/lib/room-kind"
 import {
-  forgetMember,
-  rememberMember,
-  resolveRememberedMember,
-} from "@/lib/member-storage"
-import {
   forgetInvite,
   rememberInvite,
   rememberInviteToken,
@@ -34,9 +30,9 @@ import { roomKeys, roomQueryOptions } from "@/lib/room-query"
 import { RoomIdentityContext } from "@/lib/room-identity"
 import { claimMemberById, joinRoom, releaseMySeat } from "@/server/rooms"
 import { acceptInvite } from "@/server/invites"
+import { getRoomInvitePreview } from "@/server/room-preview"
 
 type RoomSearch = {
-  as?: string
   created?: boolean
   claim?: string
   /** Email invite token: taking it ties the seat to the signed-in account. */
@@ -45,10 +41,6 @@ type RoomSearch = {
 
 export const Route = createFileRoute("/r/$code")({
   validateSearch: (search: Record<string, unknown>): RoomSearch => ({
-    as:
-      typeof search.as === "string" && search.as.trim()
-        ? search.as.trim()
-        : undefined,
     created:
       search.created === "1" ||
       search.created === true ||
@@ -62,14 +54,30 @@ export const Route = createFileRoute("/r/$code")({
         ? search.invite.trim()
         : undefined,
   }),
+  beforeLoad: ({ context, params, location, search }) => {
+    // Signed out, a deep link lands on the room's invite splash; the pages
+    // inside need an account to load anything.
+    if (context.userId) return
+    const base = `/r/${params.code}`
+    if (location.pathname.replace(/\/+$/, "") !== base) {
+      throw redirect({ to: "/r/$code", params, search, replace: true })
+    }
+  },
   loader: async ({ params, context }) => {
+    if (!context.userId) {
+      const preview = await getRoomInvitePreview({
+        data: { code: params.code },
+      })
+      if (!preview) throw new Error("Trip not found")
+      return { preview }
+    }
     const room = await context.queryClient.ensureQueryData(
       roomQueryOptions(params.code)
     )
     if (!room) {
       throw new Error("Trip not found")
     }
-    return { room }
+    return { preview: null }
   },
   component: RoomLayout,
   errorComponent: ({ error }) => {
@@ -124,23 +132,56 @@ function RoomLoadingShell() {
 
 function RoomLayout() {
   const { code } = Route.useParams()
-  const { as: asName, created, claim, invite } = Route.useSearch()
+  const { preview } = Route.useLoaderData()
+  const userId = useSignedInUserId()
+
+  // No anonymous use: someone signed out sees what they were invited to and
+  // signs in. The invite (and its email token) waits for them.
+  if (!userId) return <SignedOutRoom code={code} preview={preview} />
+  return <SignedInRoom code={code} />
+}
+
+function SignedOutRoom({
+  code,
+  preview,
+}: {
+  code: string
+  preview: { code: string; name: string; kind: string } | null
+}) {
+  const { invite } = Route.useSearch()
+  useEffect(() => {
+    if (!preview) return
+    rememberInvite({ code: preview.code, kind: parseRoomKind(preview.kind) })
+    if (invite) rememberInviteToken(code, invite)
+  }, [code, invite, preview])
+
+  return (
+    <OnboardingSplash
+      invite={
+        preview
+          ? { code: preview.code, name: preview.name, kind: preview.kind }
+          : { code, name: code, kind: "TRIP" }
+      }
+    />
+  )
+}
+
+function SignedInRoom({ code }: { code: string }) {
+  const { created, claim, invite } = Route.useSearch()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const userId = useSignedInUserId()
-  const [memberId, setMemberId] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [hydrated, setHydrated] = useState(false)
-  const [inviteSplash, setInviteSplash] = useState(false)
-  const inviteCheckedFor = useRef<string | null>(null)
   /** A seat this account just let go of; stale cache must not re-pick it. */
-  const releasedSeat = useRef<string | null>(null)
+  const [releasedSeat, setReleasedSeat] = useState<string | null>(null)
   const [showCreatedSheet, setShowCreatedSheet] = useState(Boolean(created))
 
-  const { data: room, isFetched } = useQuery(roomQueryOptions(code, memberId))
+  const { data: room, isFetched } = useQuery(roomQueryOptions(code))
+  // The seat is the one tied to this account. Nothing on the device decides.
+  const memberId =
+    room?.members.find((member) => member.mine && member.id !== releasedSeat)
+      ?.id ?? null
 
-  const members = room?.members
   const invalidateRoom = () =>
     queryClient.invalidateQueries({ queryKey: roomKeys.room(code) })
 
@@ -171,6 +212,8 @@ function RoomLayout() {
 
   useEffect(() => {
     if (!room) return
+    // Signed in and here: the invite has done its job.
+    forgetInvite(room.code)
     rememberRecentTrip({
       code: room.code,
       name: room.name,
@@ -178,92 +221,17 @@ function RoomLayout() {
     })
   }, [room?.code, room?.name, room?.kind])
 
-  useEffect(() => {
-    if (!members) return
-    setHydrated(true)
-    const memberIds = members.map((member) => member.id)
-    const remembered = resolveRememberedMember(code, memberIds)
-    if (inviteCheckedFor.current === code) {
-      // Decided once per room; a refetch must not reopen a dismissed splash.
-    } else if (created) {
-      forgetInvite()
-    } else if (userId) {
-      // Signed in and here: the invite has done its job.
-      forgetInvite(room.code)
-    } else if (!remembered) {
-      // A signed-out newcomer from a link: show the splash, and keep the
-      // room so signing in (however the flow ends) lands back here.
-      rememberInvite({ code: room.code, kind: room.kind })
-      setInviteSplash(true)
-    }
-    inviteCheckedFor.current = code
-    if (parseRoomKind(room.kind) === "HOUSEHOLD") return
-    // The seat tied to this account wins over whatever this device picked.
-    const mine = members.find(
-      (member) => member.mine && member.id !== releasedSeat.current
-    )
-    if (mine) {
-      if (remembered !== mine.id) rememberMember(code, mine.id)
-      setMemberId(mine.id)
-      return
-    }
-    if (remembered) {
-      setMemberId(remembered)
-      return
-    }
-
-    if (!asName) return
-
-    const match = members.find(
-      (member) => member.name.toLowerCase() === asName.toLowerCase()
-    )
-    if (match) {
-      rememberMember(code, match.id)
-      setMemberId(match.id)
-      void navigate({ to: ".", search: {}, replace: true })
-      return
-    }
-
-    // Name from link is new to the room — claim via join
-    let cancelled = false
-    setPending(true)
-    void joinRoom({ data: { code, memberName: asName } })
-      .then(async (result) => {
-        if (cancelled) return
-        rememberMember(result.room.code, result.memberId)
-        setMemberId(result.memberId)
-        await invalidateRoom()
-        await navigate({ to: ".", search: {}, replace: true })
-      })
-      .catch((err) => {
-        if (cancelled) return
-        setError(err instanceof Error ? err.message : "Could not claim name")
-      })
-      .finally(() => {
-        if (!cancelled) setPending(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [asName, code, members, created, userId])
-
-  // Email invite link: take the seat once signed in. Signed out, keep the
-  // token so it is used right after signing in.
+  // Email invite link: take the seat it was sent for, also when the token
+  // waited through signing in.
   const acceptedFor = useRef<string | null>(null)
   useEffect(() => {
-    if (!userId) {
-      if (invite) rememberInviteToken(code, invite)
-      return
-    }
     const token = invite ?? takeInviteToken(code)
     if (!token || acceptedFor.current === token) return
     acceptedFor.current = token
     void acceptInvite({ data: { token } })
       .then(async (result) => {
-        rememberMember(result.code, result.memberId)
         forgetInvite(result.code)
-        setMemberId(result.memberId)
+        setReleasedSeat(null)
         await invalidateRoom()
       })
       .catch((err: unknown) => {
@@ -280,30 +248,16 @@ function RoomLayout() {
           })
         }
       })
-  }, [code, invite, userId])
-
-  // A seat picked on this device before signing in (or before seats were
-  // linked) stays anonymous. Link it once so Home lists this trip everywhere.
-  const linkedFor = useRef<string | null>(null)
-  useEffect(() => {
-    if (!userId || !memberId || !room) return
-    if (parseRoomKind(room.kind) === "HOUSEHOLD") return
-    const key = `${code}:${memberId}:${userId}`
-    if (linkedFor.current === key) return
-    linkedFor.current = key
-    void claimMemberById({ data: { code, memberId } }).catch(() => undefined)
-  }, [code, memberId, room?.kind, userId])
+  }, [code, invite])
 
   async function pickExisting(id: string) {
     setError(null)
     setPending(true)
     try {
-      const claimed = await claimMemberById({
-        data: { code, memberId: id },
-      })
-      rememberMember(code, claimed.memberId)
+      await claimMemberById({ data: { code, memberId: id } })
       markInstallEligible()
-      setMemberId(claimed.memberId)
+      setReleasedSeat(null)
+      await invalidateRoom()
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not claim member")
     } finally {
@@ -311,38 +265,29 @@ function RoomLayout() {
     }
   }
 
-  async function claimName(name: string) {
+  async function joinAsNew() {
     setError(null)
     setPending(true)
     try {
-      const result = await joinRoom({
-        data: { code, memberName: name },
-      })
-      rememberMember(result.room.code, result.memberId)
+      await joinRoom({ data: { code } })
       markInstallEligible()
-      setMemberId(result.memberId)
+      setReleasedSeat(null)
       await invalidateRoom()
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not claim name")
+      setError(err instanceof Error ? err.message : "Could not join")
     } finally {
       setPending(false)
     }
   }
 
+  /** "That's not me": let go of this seat and pick again. */
   function switchIdentity() {
-    const current = room?.members.find((member) => member.id === memberId)
-    forgetMember(code)
+    if (!memberId) return
     setError(null)
-    linkedFor.current = null
-    if (current?.mine) {
-      // Otherwise the account's seat is picked again on the next load.
-      releasedSeat.current = current.id
-      void releaseMySeat({ data: { code, memberId: current.id } })
-        .then(() => invalidateRoom())
-        .finally(() => setMemberId(null))
-      return
-    }
-    setMemberId(null)
+    setReleasedSeat(memberId)
+    void releaseMySeat({ data: { code, memberId } }).then(() =>
+      invalidateRoom()
+    )
   }
 
   if (!room) {
@@ -371,29 +316,11 @@ function RoomLayout() {
     )
   }
 
-  if (!hydrated) {
-    return (
-      <>
-        <RoomLoadingShell />
-        {createdSheet}
-      </>
-    )
-  }
-
-  if (inviteSplash) {
-    return (
-      <OnboardingSplash
-        invite={{ code: room.code, name: room.name, kind: room.kind }}
-      />
-    )
-  }
-
   if (parseRoomKind(room.kind) === "HOUSEHOLD") {
     return (
       <HouseRoomLayout
         code={code}
         claimMemberId={claim}
-        suggestedName={asName}
         createdSheet={createdSheet}
       />
     )
@@ -406,11 +333,10 @@ function RoomLayout() {
           roomName={room.name}
           roomCode={room.code}
           members={room.members}
-          suggestedName={asName}
           pending={pending}
           error={error}
           onPickExisting={(id) => void pickExisting(id)}
-          onClaimName={(name) => void claimName(name)}
+          onJoinAsNew={() => void joinAsNew()}
         />
         {createdSheet}
       </>

@@ -1,4 +1,6 @@
 import { createServerFn } from "@tanstack/react-start"
+
+import { signedIn } from "@/server/signed-in"
 import { getRequestHeader } from "@tanstack/react-start/server"
 import {
   APIConnectionTimeoutError,
@@ -261,6 +263,7 @@ function houseFixtureKind(): "utility" | "grocery" {
 }
 
 export const scanReceipt = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) => {
     const parsed = parseOcrImagePayload(data, "Trip code is required for OCR")
     const body = data as Record<string, unknown>
@@ -401,6 +404,7 @@ export const scanReceipt = createServerFn({ method: "POST" })
   })
 
 export const scanHouseReceipt = createServerFn({ method: "POST" })
+  .middleware([signedIn])
   .validator((data: unknown) =>
     parseOcrImagePayload(data, "House code is required for OCR")
   )

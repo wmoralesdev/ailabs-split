@@ -4,7 +4,6 @@ export type { RoomKind }
 export type LandingKind = RoomKind
 
 const KIND_KEY = "split:last-kind"
-const NAME_KEY = "split:last-name"
 const CURRENCY_KEY = "split:last-currency"
 
 function read(key: string): string | null {
@@ -33,15 +32,6 @@ export function getLastKind(): LandingKind | null {
 
 export function rememberKind(kind: LandingKind) {
   write(KIND_KEY, kind)
-}
-
-export function getLastName(): string {
-  return read(NAME_KEY) ?? ""
-}
-
-export function rememberName(name: string) {
-  const trimmed = name.trim()
-  if (trimmed) write(NAME_KEY, trimmed)
 }
 
 export function getLastCurrency(): string | null {

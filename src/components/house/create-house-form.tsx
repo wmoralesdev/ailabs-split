@@ -19,20 +19,13 @@ import {
 } from "@/components/ui/field"
 import { Form, FormField } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
-import { nextCreatorName } from "@/lib/clerk-display-name"
 import {
   addDaysIso,
   formatDay,
   isIsoDate,
   localIsoDate,
 } from "@/lib/house-month"
-import {
-  getLastCurrency,
-  getLastName,
-  rememberCurrency,
-  rememberName,
-} from "@/lib/landing-prefs"
-import { rememberMember } from "@/lib/member-storage"
+import { getLastCurrency, rememberCurrency } from "@/lib/landing-prefs"
 import { markInstallEligible } from "@/lib/pwa-install"
 import { invitesFor, parsePeopleDraft } from "@/lib/people-draft"
 import type { PersonInvite } from "@/lib/people-draft"
@@ -41,11 +34,6 @@ import { createHouse } from "@/server/houses"
 
 const houseSchema = z.object({
   name: z.string().trim().min(1, "Name your house").max(60, "Name is too long"),
-  creatorName: z
-    .string()
-    .trim()
-    .min(1, "Write your name")
-    .max(40, "Name is too long"),
   currency: z.string().min(3),
   joinedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date"),
 })
@@ -96,12 +84,10 @@ function CreateHouseFields({
     resolver: zodResolver(houseSchema),
     defaultValues: {
       name: "",
-      creatorName: displayName,
       currency: "USD",
       joinedOn: today,
     },
   })
-  const nameEdited = Boolean(form.formState.dirtyFields.creatorName)
   const [editCurrency, setEditCurrency] = useState(false)
   const [editMovedIn, setEditMovedIn] = useState(false)
   const [housemates, setHousemates] = useState<string[]>([])
@@ -117,31 +103,15 @@ function CreateHouseFields({
     if (lastCurrency) form.setValue("currency", lastCurrency)
   }, [form])
 
-  useEffect(() => {
-    if (nameEdited) return
-    const next = nextCreatorName({
-      clerkName: displayName,
-      lastName: getLastName(),
-    })
-    if (!next || form.getValues("creatorName") === next) return
-    form.setValue("creatorName", next, {
-      shouldDirty: false,
-      shouldValidate: false,
-    })
-  }, [displayName, form, nameEdited])
-
   const mutation = useMutation({
     mutationFn: (data: {
       name: string
       currency: string
-      creatorName: string
       joinedOn: string
       housemateNames: string[]
       invites: PersonInvite[]
     }) => createHouse({ data }),
     onSuccess: async (room) => {
-      const memberId = room.house?.viewer.memberId ?? room.members[0]?.id
-      if (memberId) rememberMember(room.code, memberId)
       markInstallEligible()
       await navigate({
         to: "/r/$code",
@@ -160,10 +130,9 @@ function CreateHouseFields({
     <Form {...form}>
       <form
         onSubmit={form.handleSubmit((values) => {
-          rememberName(values.creatorName)
           rememberCurrency(values.currency)
           const typed = parsePeopleDraft(housemateDraft, [
-            values.creatorName,
+            displayName.trim() || "Me",
             ...housemates,
           ])
           const names = [...housemates, ...typed.names]
@@ -174,7 +143,6 @@ function CreateHouseFields({
           mutation.mutate({
             name: values.name,
             currency: values.currency,
-            creatorName: values.creatorName,
             joinedOn: values.joinedOn,
             housemateNames: names,
             invites: emailInvites ? invitesFor(names, emails) : [],
@@ -203,26 +171,6 @@ function CreateHouseFields({
             )}
           />
 
-          <FormField
-            control={form.control}
-            name="creatorName"
-            render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid || undefined}>
-                <FieldLabel htmlFor="house-creator">Your name</FieldLabel>
-                <Input
-                  id="house-creator"
-                  placeholder="Walter"
-                  autoComplete="given-name"
-                  aria-invalid={fieldState.invalid}
-                  {...field}
-                />
-                {fieldState.error ? (
-                  <FieldError>{fieldState.error.message}</FieldError>
-                ) : null}
-              </Field>
-            )}
-          />
-
           <NameListInput
             id="house-housemates"
             label="Housemates"
@@ -240,11 +188,7 @@ function CreateHouseFields({
             {...(emailInvites
               ? { emails: housemateEmails, onEmailsChange: setHousemateEmails }
               : {})}
-            fixed={
-              form.watch("creatorName").trim()
-                ? [form.watch("creatorName").trim()]
-                : []
-            }
+            fixed={displayName.trim() ? [displayName.trim()] : []}
           />
 
           <FormField

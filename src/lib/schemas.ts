@@ -311,7 +311,6 @@ export const revertCheckSchema = z.object({
 
 export const joinRoomSchema = z.object({
   code: roomCodeSchema,
-  memberName: memberNameSchema,
 })
 
 export const claimMemberSchema = z.object({
@@ -331,7 +330,6 @@ export const isoDateSchema = z
 export const createHouseSchema = z.object({
   name: z.string().trim().min(1, "Name your house").max(60, "Name is too long"),
   currency: currencyCodeSchema,
-  creatorName: memberNameSchema,
   joinedOn: isoDateSchema.optional(),
   housemateNames: z.array(memberNameSchema).max(20).optional().default([]),
   invites: personInvitesSchema,
@@ -344,12 +342,10 @@ export const claimHousemateSchema = z.object({
 
 export const joinHouseAsHousemateSchema = z.object({
   code: roomCodeSchema,
-  name: memberNameSchema,
 })
 
 export const joinHouseAsGuestSchema = z.object({
   code: roomCodeSchema,
-  name: memberNameSchema,
 })
 
 export const claimHouseGuestSchema = z.object({
