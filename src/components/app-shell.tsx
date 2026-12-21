@@ -13,10 +13,13 @@ import { BackButton, TopBar } from "@/components/top-bar"
  */
 export function AppShell({
   back,
+  trailing,
   fab,
   children,
 }: {
   back?: { label: string; link: LinkProps }
+  /** Right side of the top bar, e.g. the account avatar on Home. */
+  trailing?: ReactNode
   fab?: ReactNode
   children: ReactNode
 }) {
@@ -28,9 +31,10 @@ export function AppShell({
             back ? (
               <BackButton label={back.label} link={back.link} />
             ) : (
-              <SiteLogo className="text-[15px]" />
+              <SiteLogo className="text-[20px]" />
             )
           }
+          trailing={trailing}
         />
       }
       nav={back ? undefined : <AppBottomNav />}

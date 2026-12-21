@@ -12,6 +12,7 @@ import {
   Restaurant01Icon,
 } from "@hugeicons/core-free-icons"
 
+import { AccountButton } from "@/components/account-avatar"
 import { AppPage, AppShell } from "@/components/app-shell"
 import { OnboardingSplash } from "@/components/onboarding-splash"
 import { PageShell } from "@/components/page-shell"
@@ -144,19 +145,17 @@ function HomePage() {
   const empty = yours.length === 0 && !hasRecent
 
   return (
-    <AppShell fab={<Fab label="New" link={{ to: "/new", search: {} }} />}>
+    <AppShell
+      trailing={<AccountButton />}
+      fab={<Fab label="New" link={{ to: "/new", search: {} }} />}
+    >
       <AppPage>
-        <div className="animate-rise mt-2">
-          <h1
-            data-enter
-            className="font-display text-[34px] leading-tight font-bold tracking-tight text-foreground"
-          >
-            {displayName ? `Hi, ${displayName}` : "Split"}
-          </h1>
-          <p className="mt-1 text-[15px] leading-snug text-muted-foreground">
-            {empty ? "Nothing to split yet." : "Your bills, trips and houses."}
-          </p>
-        </div>
+        <h1
+          data-enter
+          className="animate-rise mt-1 text-[12px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
+        >
+          {displayName ? `Hi, ${displayName}` : "Hi there"} 👋
+        </h1>
 
         <div className="animate-rise-delay pb-6">
           {empty ? <EmptyHome /> : null}
@@ -184,7 +183,7 @@ function HomePage() {
 
 function EmptyHome() {
   return (
-    <section className="mt-6 rounded-3xl bg-card px-4 pt-5 pb-4">
+    <section className="mt-3 rounded-3xl bg-card px-4 pt-5 pb-4">
       <span className="flex size-11 items-center justify-center rounded-full bg-accent text-accent-foreground">
         <HugeiconsIcon icon={Restaurant01Icon} size={22} strokeWidth={1.8} />
       </span>
