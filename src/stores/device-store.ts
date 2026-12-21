@@ -117,13 +117,12 @@ export const useDeviceStore = create<DeviceStore>()(
 
       mergeHiddenRoomCodes: (codes) => {
         if (!isBrowser()) return
+        const known = get().hiddenRoomCodes
         const extra = codes.map(normalizeCode).filter(Boolean)
-        if (extra.length === 0) return
+        // Called from effects: nothing new means no update to subscribers.
+        if (extra.every((code) => known.includes(code))) return
         set({
-          hiddenRoomCodes: uniqueHiddenCodes([
-            ...extra,
-            ...get().hiddenRoomCodes,
-          ]),
+          hiddenRoomCodes: uniqueHiddenCodes([...extra, ...known]),
         })
       },
 
