@@ -169,7 +169,7 @@ export function registerAddExpenseMutationDefaults(
 
       return { clientId: vars.clientId, code: vars.code }
     },
-    onSuccess: async (result, vars) => {
+    onSuccess: (result, vars) => {
       patchRoom(queryClient, vars.code, (current) => ({
         ...current,
         expenses: [
@@ -181,7 +181,7 @@ export function registerAddExpenseMutationDefaults(
         ],
       }))
       staleHomeLists(queryClient)
-      await refetchWhenQueueIsDone(queryClient, vars)
+      void refetchWhenQueueIsDone(queryClient, vars)
     },
     onError: (_error, vars) => {
       // Only this expense goes: others may have landed since it was added.

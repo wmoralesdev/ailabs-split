@@ -435,17 +435,10 @@ function AddExpenseForm({
   )
   const remainingCents = amountCents - assignedCents
 
+  // No onSuccess or onError here: they would replace the shared ones that
+  // update the room. What this form does goes in `mutate` below.
   const mutation = useMutation<ExpenseDto, Error, AddExpenseMutationVars>({
     mutationKey: ADD_EXPENSE_MUTATION_KEY,
-    onSuccess: async () => {
-      toast.success("Expense added")
-      await navigate({ to: "/r/$code", params: { code } })
-    },
-    onError: (error) => {
-      toast.error(
-        error instanceof Error ? error.message : "Could not save expense"
-      )
-    },
   })
 
   const updateMutation = useMutation({
@@ -647,7 +640,17 @@ function AddExpenseForm({
       return
     }
 
-    mutation.mutate(vars)
+    mutation.mutate(vars, {
+      onSuccess: () => {
+        toast.success("Expense added")
+        void navigate({ to: "/r/$code", params: { code } })
+      },
+      onError: (error) => {
+        toast.error(
+          error instanceof Error ? error.message : "Could not save expense"
+        )
+      },
+    })
 
     if (!onlineManager.isOnline()) {
       toast.message("Saved offline — will sync when online")
