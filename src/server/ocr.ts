@@ -56,14 +56,15 @@ const ALLOWED_MIME = new Set([
 /** ~1MB binary ≈ 1.37MB base64 — keep OCR payloads small and cheap. */
 const MAX_BASE64_CHARS = 1_400_000
 const OCR_TIMEOUT_MS = 45_000
-const OCR_VISION_MODEL = "gpt-5-mini"
+/** gpt-5-mini was retired on 2026-12-11; this is OpenAI's listed replacement. */
+const OCR_VISION_MODEL = "gpt-6.1-terra"
 const OCR_MAX_OUTPUT_TOKENS = 16_384
 /**
- * Vision took ~21 s on `low`; `minimal` cuts hidden reasoning. `OCR_REASONING_EFFORT`
- * overrides it so `minimal` vs `low` can be compared on the same ticket.
+ * `none` skips hidden reasoning (this model has no `minimal`). `OCR_REASONING_EFFORT`
+ * overrides it so `none` vs `low` can be compared on the same ticket.
  */
-const OCR_REASONING_EFFORT: "minimal" | "low" =
-  process.env.OCR_REASONING_EFFORT === "low" ? "low" : "minimal"
+const OCR_REASONING_EFFORT: "none" | "low" =
+  process.env.OCR_REASONING_EFFORT === "low" ? "low" : "none"
 
 async function claimRoomOwnerIfOpen(code: string, userId: string) {
   await prisma.room.updateMany({

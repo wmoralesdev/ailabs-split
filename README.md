@@ -10,7 +10,7 @@ Host: `split.ailabs.sv`
 - Tailwind v4 + shadcn base-mira + Hugeicons
 - Neon Postgres + Prisma
 - vite-plugin-pwa (installable shell; offline add-expense via TanStack Query persist + sync on reconnect)
-- OpenAI vision (`gpt-5-mini`) for receipt draft-fill
+- OpenAI vision (`gpt-6.1-terra`) for receipt draft-fill
 
 ## Setup
 

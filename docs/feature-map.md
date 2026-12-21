@@ -92,7 +92,7 @@ Ongoing house ledger. Create requires sign-in. Permissions are role-based, not â
 
 | Mode | Who | What |
 |---|---|---|
-| Trip scan | Signed-in; not a house; dinner host rules if the room is a bill | Drafts expense title/amount/items into **add expense**. ~1MB, ~45s, `gpt-5-mini`, rate-limited. |
+| Trip scan | Signed-in; not a house; dinner host rules if the room is a bill | Drafts expense title/amount/items into **add expense**. ~1MB, ~45s, `gpt-6.1-terra`, rate-limited. |
 | Bill scan | Same, plus host-only on owned dinners | Drafts the **check** (items, tax, tip, precuenta). |
 | House scan | Signed-in housemate/owner | Drafts a **charge**; photo can stay on the expense. Separate vision contract (`scanHouseReceipt`). |
 
