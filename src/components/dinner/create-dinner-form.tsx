@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import type { useNavigate } from "@tanstack/react-router"
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { toast } from "sonner"
@@ -19,6 +19,7 @@ import {
   rememberCurrency,
 } from "@/lib/landing-prefs"
 import { markInstallEligible } from "@/lib/pwa-install"
+import { staleHomeLists } from "@/lib/room-updates"
 import { useRequireSignIn } from "@/lib/use-auth-user"
 import { compressTicketNow, startPendingDinnerScan } from "@/lib/ticket-scan"
 import { createRoom } from "@/server/rooms"
@@ -64,6 +65,7 @@ function CreateDinnerFields({
     if (lastCurrency) form.setValue("currency", lastCurrency)
   }, [form])
 
+  const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: (data: {
       creatorName: string
@@ -81,6 +83,7 @@ function CreateDinnerFields({
         },
       }),
     onSuccess: async (room, variables) => {
+      staleHomeLists(queryClient)
       markInstallEligible()
       if (variables.ticket && variables.compressed) {
         startPendingDinnerScan({

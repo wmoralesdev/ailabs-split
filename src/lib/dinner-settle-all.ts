@@ -1,5 +1,4 @@
 import { dinnerBill } from "@/lib/dinner-bill"
-import { listHiddenRoomCodes } from "@/lib/hidden-rooms"
 import { parseRoomKind } from "@/lib/room-kind"
 import {
   computeNetsWithSettlements,
@@ -61,15 +60,6 @@ export function joinPersonNames(names: readonly string[]): string {
   if (unique.length === 1) return unique[0] ?? ""
   if (unique.length === 2) return `${unique[0]} and ${unique[1]}`
   return `${unique.slice(0, -1).join(", ")} and ${unique[unique.length - 1]}`
-}
-
-/**
- * Guest hide from PR #37 (`split:hidden-rooms`). Signed-in hides are merged
- * into that key on home; this reader is the source of truth on the device.
- */
-export function readHiddenDinnerCodes(extra: readonly string[] = []): string[] {
-  const fromExtra = extra.map(normalizeCode).filter(Boolean)
-  return Array.from(new Set([...fromExtra, ...listHiddenRoomCodes()]))
 }
 
 /** Recent bills and trips plus Yours, minus houses and hidden rooms. */

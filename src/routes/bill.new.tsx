@@ -6,6 +6,7 @@ import {
   useBlocker,
   useNavigate,
 } from "@tanstack/react-router"
+import { useQueryClient } from "@tanstack/react-query"
 
 import { CheckEditor } from "@/components/dinner/check-editor"
 import type {
@@ -26,6 +27,7 @@ import {
 } from "@/lib/bill-draft"
 import type { BillDraft, BillDraftPerson } from "@/lib/bill-draft"
 import { markInstallEligible } from "@/lib/pwa-install"
+import { staleHomeLists } from "@/lib/room-updates"
 import { compressTicketNow, startPendingDinnerScan } from "@/lib/ticket-scan"
 import { createBill } from "@/server/rooms"
 import type { CreatedBillDto } from "@/server/rooms"
@@ -64,6 +66,7 @@ function NewBillPage() {
 
 function DraftBillEditor({ initial }: { initial: BillDraft }) {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const [people, setPeople] = useState<BillDraftPerson[]>(initial.people)
   const [savedName, setSavedName] = useState(initial.name)
   const stateRef = useRef<CheckEditorDraftState>({
@@ -173,6 +176,7 @@ function DraftBillEditor({ initial }: { initial: BillDraft }) {
     })
     leaving.current = true
     clearBillDraft()
+    staleHomeLists(queryClient)
     markInstallEligible()
     return created
   }

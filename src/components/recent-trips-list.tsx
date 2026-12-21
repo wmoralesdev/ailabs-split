@@ -7,14 +7,10 @@ import {
   RoomListSection,
   RoomRowTime,
 } from "@/components/room-list"
-import {
-  hiddenCodesQueryOptions,
-  houseBalancesQueryOptions,
-} from "@/lib/home-query"
+import { houseBalancesQueryOptions } from "@/lib/home-query"
 import { useHiddenRoomCodes } from "@/lib/hidden-rooms"
 import { formatRecentTripOpened, useRecentTrips } from "@/lib/recent-trips"
 import { parseRoomKind } from "@/lib/room-kind"
-import { useSignedInUserId } from "@/lib/use-auth-user"
 import type { HouseRowBalanceDto } from "@/server/houses"
 import type { OwnedRoomDto } from "@/server/rooms"
 
@@ -27,7 +23,6 @@ export function RecentTripsList({
   yours?: readonly OwnedRoomDto[]
   onChanged?: () => void
 }) {
-  const userId = useSignedInUserId()
   const trips = useRecentTrips()
   const deviceHidden = useHiddenRoomCodes()
   const owned = useMemo(() => new Set(ownedCodes), [ownedCodes])
@@ -37,17 +32,8 @@ export function RecentTripsList({
     return map
   }, [yours])
 
-  const hiddenQuery = useQuery({
-    ...hiddenCodesQueryOptions,
-    enabled: Boolean(userId),
-  })
-
   const visibleTrips = useMemo(() => {
-    const hidden = new Set(
-      [...deviceHidden, ...(hiddenQuery.data ?? [])].map((code) =>
-        code.toUpperCase()
-      )
-    )
+    const hidden = new Set(deviceHidden.map((code) => code.toUpperCase()))
     return trips.filter((trip) => {
       if (hidden.has(trip.code.toUpperCase())) return false
       if (parseRoomKind(trip.kind ?? "TRIP") === "HOUSEHOLD") {
@@ -55,7 +41,7 @@ export function RecentTripsList({
       }
       return true
     })
-  }, [deviceHidden, hiddenQuery.data, trips, yoursByCode])
+  }, [deviceHidden, trips, yoursByCode])
 
   const fetchItems = useMemo(() => {
     const items: Array<{ code: string; memberId: string }> = []

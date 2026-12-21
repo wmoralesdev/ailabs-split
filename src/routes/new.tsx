@@ -46,11 +46,8 @@ import {
   useLastKind,
 } from "@/lib/landing-prefs"
 import type { LandingKind } from "@/lib/landing-prefs"
-import {
-  displayNameQueryOptions,
-  markHomeListsStale,
-  myRoomsQueryOptions,
-} from "@/lib/home-query"
+import { displayNameQueryOptions, myRoomsQueryOptions } from "@/lib/home-query"
+import { staleHomeLists } from "@/lib/room-updates"
 import { openAuthModal } from "@/lib/auth-modal"
 import { householdRooms } from "@/lib/preferred-house"
 import { parseRoomKind, roomKindNoun } from "@/lib/room-kind"
@@ -385,7 +382,7 @@ function CreateFormFields({
       invites: PersonInvite[]
     }) => createRoom({ data }),
     onSuccess: async (room) => {
-      markHomeListsStale(queryClient)
+      staleHomeLists(queryClient)
       markInstallEligible()
       toast.success("Trip created")
       await navigate({
@@ -738,7 +735,7 @@ function JoinForm({
       await claimMemberById({
         data: { code: room.code, memberId },
       })
-      markHomeListsStale(queryClient)
+      staleHomeLists(queryClient)
       markInstallEligible()
       toast.success(`Joined ${room.name}`)
       await navigate({ to: "/r/$code", params: { code: room.code } })
@@ -755,7 +752,7 @@ function JoinForm({
     setPending(true)
     try {
       const result = await joinRoom({ data: { code: room.code } })
-      markHomeListsStale(queryClient)
+      staleHomeLists(queryClient)
       markInstallEligible()
       toast.success(`Joined ${result.room.name}`)
       await navigate({ to: "/r/$code", params: { code: result.room.code } })

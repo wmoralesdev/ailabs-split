@@ -3,9 +3,11 @@ import {
   Link,
   createFileRoute,
   redirect,
+  useHydrated,
   useNavigate,
 } from "@tanstack/react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import type { QueryClient } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowRight01Icon,
@@ -24,16 +26,16 @@ import { Fab } from "@/components/fab"
 import { ToSettleCard } from "@/components/to-settle-card"
 import { YourRoomsList } from "@/components/your-rooms-list"
 import { forgetInvite, getPendingInvite } from "@/lib/pending-invite"
-import { useHiddenRoomCodes } from "@/lib/hidden-rooms"
+import { mergeHiddenRoomCodes, useHiddenRoomCodes } from "@/lib/hidden-rooms"
 import { useRecentTrips } from "@/lib/recent-trips"
 import { useOnlineStatus } from "@/lib/online-status"
 import { homeKeys } from "@/lib/home-keys"
 import {
   displayNameQueryOptions,
   ensureHomeListQueries,
+  hiddenCodesQueryOptions,
   linkMySeatsOnce,
   myRoomsQueryOptions,
-  settleLinesQueryOptions,
 } from "@/lib/home-query"
 import { roomKeys } from "@/lib/room-query"
 import { parseNewSearch } from "@/lib/new-search"
@@ -42,12 +44,15 @@ import { isStandaloneDisplay } from "@/lib/pwa-install"
 import {
   resolveMostRecentTripCode,
   getMostRecentTripCode,
+  verifyRoom,
 } from "@/lib/resume-trip"
-import { getRoomByCode } from "@/server/rooms"
 
 /** Pending invite room, if it still exists; a dead one is forgotten. */
-async function resolveInviteCode(code: string): Promise<string | null> {
-  const room = await getRoomByCode({ data: { code } })
+async function resolveInviteCode(
+  queryClient: QueryClient,
+  code: string
+): Promise<string | null> {
+  const room = await verifyRoom(queryClient, code)
   if (!room) {
     forgetInvite(code)
     return null
@@ -71,7 +76,6 @@ export const Route = createFileRoute("/")({
   loader: async ({ context }) => {
     if (!context.userId) return
     await ensureHomeListQueries(context.queryClient)
-    void context.queryClient.prefetchQuery(settleLinesQueryOptions)
   },
   validateSearch: (search: Record<string, unknown>): HomeSearch => ({
     stay: search.stay === "1" || search.stay === true || search.stay === "true",
@@ -95,6 +99,11 @@ function HomePage() {
     ...displayNameQueryOptions,
     enabled: Boolean(userId),
   })
+  const { data: accountHidden } = useQuery({
+    ...hiddenCodesQueryOptions,
+    enabled: Boolean(userId),
+  })
+  const hydrated = useHydrated()
   const yours = roomsQuery.data ?? []
   const displayName = displayNameQuery.data ?? ""
   const [resuming, setResuming] = useState(() => {
@@ -103,6 +112,11 @@ function HomePage() {
     if (userId && getPendingInvite()) return true
     return isStandaloneDisplay() && Boolean(getMostRecentTripCode())
   })
+
+  // Hidden on another device: this one forgets it too, resume included.
+  useEffect(() => {
+    if (accountHidden) mergeHiddenRoomCodes(accountHidden)
+  }, [accountHidden])
 
   useEffect(() => {
     if (!userId) return
@@ -117,7 +131,11 @@ function HomePage() {
 
     let cancelled = false
 
-    void (invite ? resolveInviteCode(invite.code) : resolveMostRecentTripCode())
+    void (
+      invite
+        ? resolveInviteCode(queryClient, invite.code)
+        : resolveMostRecentTripCode(queryClient)
+    )
       .then((code) => {
         if (cancelled) return
         if (!code) {
@@ -137,7 +155,7 @@ function HomePage() {
     return () => {
       cancelled = true
     }
-  }, [navigate, stay, userId])
+  }, [navigate, queryClient, stay, userId])
 
   if (resuming) {
     return (
@@ -157,7 +175,9 @@ function HomePage() {
   const visibleYours = yours.filter(
     (room) => !hidden.has(room.code.toUpperCase())
   )
-  const empty = visibleYours.length === 0 && recentTrips.length === 0
+  // Recent rooms are known only on the device, so the server can't say "empty".
+  const empty =
+    hydrated && visibleYours.length === 0 && recentTrips.length === 0
 
   async function refreshHome() {
     await Promise.all([

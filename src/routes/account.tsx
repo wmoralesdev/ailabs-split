@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { useClerk } from "@clerk/tanstack-react-start"
 import { Link, createFileRoute, redirect } from "@tanstack/react-router"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
 import type { IconSvgElement } from "@hugeicons/react"
 import {
@@ -18,7 +18,7 @@ import { AppPage, AppShell } from "@/components/app-shell"
 import { useTheme } from "@/components/theme-provider"
 import type { Theme } from "@/components/theme-provider"
 import { clerkUiEnabled } from "@/lib/clerk-ui"
-import { displayNameQueryOptions, setCachedDisplayName } from "@/lib/home-query"
+import { displayNameQueryOptions } from "@/lib/home-query"
 import { clearPersistedQueryClient } from "@/lib/query-persist"
 import { cn } from "@/lib/utils"
 
@@ -44,15 +44,9 @@ const THEMES: Array<{ value: Theme; label: string; icon: IconSvgElement }> = [
 ]
 
 function AccountPage() {
-  const queryClient = useQueryClient()
   const { data: displayName = "" } = useQuery(displayNameQueryOptions)
   const profile = useAccountProfile(displayName)
   const { theme, setTheme } = useTheme()
-
-  useEffect(() => {
-    if (!profile.name || profile.name === displayName) return
-    setCachedDisplayName(queryClient, profile.name)
-  }, [displayName, profile.name, queryClient])
 
   return (
     <AppShell>
@@ -202,7 +196,10 @@ function SignOutButton() {
       onClick={() => {
         setPending(true)
         clearPersistedQueryClient()
-        void clerk.signOut({ redirectUrl: "/" })
+        // A full load, so nothing this account loaded stays in memory.
+        void clerk.signOut(() => {
+          window.location.assign("/")
+        })
       }}
       className="split-cta-tinted mt-8 w-full text-destructive"
     >

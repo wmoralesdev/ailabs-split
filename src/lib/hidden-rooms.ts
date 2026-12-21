@@ -3,17 +3,6 @@ import { normalizeCode } from "@/stores/device-data"
 
 export { useHiddenRoomCodes }
 
-/** Room codes this device has hidden from Recent. */
-export function listHiddenRoomCodes(): string[] {
-  return useDeviceStore.getState().hiddenRoomCodes.slice()
-}
-
-export function isRoomHidden(code: string): boolean {
-  const normalized = normalizeCode(code)
-  if (!normalized) return false
-  return useDeviceStore.getState().hiddenRoomCodes.includes(normalized)
-}
-
 export function useIsRoomHidden(code: string): boolean {
   const normalized = normalizeCode(code)
   return useDeviceStore((state) =>

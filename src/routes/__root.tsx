@@ -1,5 +1,5 @@
-import { useEffect } from "react"
-import { ClerkProvider } from "@clerk/tanstack-react-start"
+import { useEffect, useRef } from "react"
+import { ClerkProvider, useAuth } from "@clerk/tanstack-react-start"
 import {
   HeadContent,
   Link,
@@ -123,10 +123,27 @@ function QueryPersist() {
   return null
 }
 
+/**
+ * The account is answered from memory, so another tab signing out or switching
+ * accounts would go unnoticed here. Start over when Clerk reports it.
+ */
+function AccountWatch() {
+  const { isLoaded, userId } = useAuth()
+  const known = useRef<string | null>(null)
+  useEffect(() => {
+    if (!isLoaded) return
+    const previous = known.current
+    known.current = userId ?? null
+    if (previous && previous !== userId) window.location.reload()
+  }, [isLoaded, userId])
+  return null
+}
+
 function RootComponent() {
   return (
     <>
       <QueryPersist />
+      {clerkUiEnabled() ? <AccountWatch /> : null}
       <Outlet />
     </>
   )

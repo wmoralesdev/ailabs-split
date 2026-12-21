@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import type { useNavigate } from "@tanstack/react-router"
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { toast } from "sonner"
@@ -27,6 +27,7 @@ import {
 } from "@/lib/house-month"
 import { getLastCurrency, rememberCurrency } from "@/lib/landing-prefs"
 import { markInstallEligible } from "@/lib/pwa-install"
+import { staleHomeLists } from "@/lib/room-updates"
 import { invitesFor, parsePeopleDraft } from "@/lib/people-draft"
 import type { PersonInvite } from "@/lib/people-draft"
 import { useEmailInvites } from "@/lib/use-contacts"
@@ -103,6 +104,7 @@ function CreateHouseFields({
     if (lastCurrency) form.setValue("currency", lastCurrency)
   }, [form])
 
+  const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: (data: {
       name: string
@@ -112,6 +114,7 @@ function CreateHouseFields({
       invites: PersonInvite[]
     }) => createHouse({ data }),
     onSuccess: async (room) => {
+      staleHomeLists(queryClient)
       markInstallEligible()
       await navigate({
         to: "/r/$code",

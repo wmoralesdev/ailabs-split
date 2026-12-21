@@ -81,7 +81,8 @@ export function ToSettleCard({ yours }: { yours: readonly OwnedRoomDto[] }) {
   const card = buildSettleAllCard(lines)
   const payAll = card ? formatPayAllSummary(card) : null
   const payItems = card ? outgoingSettleItems(card.lines) : []
-  const waiting = settleQuery.isPending
+  // Loading, or it could not load: never claim "All even" without the answer.
+  const unknown = !settleQuery.data
 
   const invalidateLines = async () => {
     const codes = card
@@ -168,7 +169,7 @@ export function ToSettleCard({ yours }: { yours: readonly OwnedRoomDto[] }) {
     },
   })
 
-  if (waiting && !card) return null
+  if (unknown && !card) return null
   if (!card) {
     // Has bills, trips or houses but nobody owes anything: say so.
     return yours.length > 0 || lines.length > 0 ? <EvenCard /> : null

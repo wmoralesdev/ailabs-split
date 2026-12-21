@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query"
 import type { QueryClient } from "@tanstack/react-query"
 
 import { homeKeys } from "@/lib/home-keys"
+import { staleHomeLists } from "@/lib/room-updates"
 import { fetchSignedInDisplayName } from "@/server/auth"
 import { getHouseRowBalances } from "@/server/houses"
 import {
@@ -13,6 +14,8 @@ import {
 
 /** Lists can be a few seconds stale; coming back still paints from cache. */
 const LIST_STALE_TIME_MS = 20_000
+/** Saved on the device, so a name changed elsewhere still has to arrive. */
+const DISPLAY_NAME_STALE_TIME_MS = 60 * 60_000
 
 export const myRoomsQueryOptions = queryOptions({
   queryKey: homeKeys.rooms,
@@ -35,7 +38,7 @@ export const hiddenCodesQueryOptions = queryOptions({
 export const displayNameQueryOptions = queryOptions({
   queryKey: homeKeys.displayName,
   queryFn: () => fetchSignedInDisplayName(),
-  staleTime: Infinity,
+  staleTime: DISPLAY_NAME_STALE_TIME_MS,
 })
 
 export function houseBalancesQueryOptions(
@@ -49,17 +52,18 @@ export function houseBalancesQueryOptions(
   })
 }
 
-/** Cached lists come back immediately; a stale copy refreshes behind. */
+/**
+ * Cached lists come back immediately; a stale copy refreshes behind. What to
+ * settle and account-wide hides load on their own, so Home never waits for them.
+ */
 export async function ensureHomeListQueries(
   queryClient: QueryClient
 ): Promise<void> {
+  void queryClient.prefetchQuery(settleLinesQueryOptions)
+  void queryClient.prefetchQuery(hiddenCodesQueryOptions)
   await Promise.all([
     queryClient.ensureQueryData({
       ...myRoomsQueryOptions,
-      revalidateIfStale: true,
-    }),
-    queryClient.ensureQueryData({
-      ...hiddenCodesQueryOptions,
       revalidateIfStale: true,
     }),
     queryClient.ensureQueryData({
@@ -67,18 +71,6 @@ export async function ensureHomeListQueries(
       revalidateIfStale: true,
     }),
   ])
-}
-
-export function markHomeListsStale(queryClient: QueryClient): void {
-  void queryClient.invalidateQueries({ queryKey: homeKeys.rooms })
-  void queryClient.invalidateQueries({ queryKey: homeKeys.settleLines })
-}
-
-export function setCachedDisplayName(
-  queryClient: QueryClient,
-  name: string
-): void {
-  queryClient.setQueryData(displayNameQueryOptions.queryKey, name)
 }
 
 const linkedSeatsThisSession = new Set<string>()
@@ -99,7 +91,7 @@ export function linkMySeatsOnce(
   const run = linkMySeats()
     .then((result) => {
       linkedSeatsThisSession.add(userId)
-      if (result.linked > 0) markHomeListsStale(queryClient)
+      if (result.linked > 0) staleHomeLists(queryClient)
     })
     .catch(() => {
       // Next visit to Home tries again.

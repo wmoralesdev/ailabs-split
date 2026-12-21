@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Link } from "@tanstack/react-router"
 import type { useNavigate } from "@tanstack/react-router"
 
@@ -19,17 +19,15 @@ export function HouseLanding({
 }) {
   const recentTrips = useRecentTrips()
   const [creating, setCreating] = useState(false)
-  const [code, setCode] = useState(houses.at(0)?.code ?? "")
+  const [picked, setPicked] = useState<string | null>(null)
 
-  useEffect(() => {
-    const preferred = pickPreferredHouse(
+  // A background refresh must not undo the house someone just tapped.
+  const house =
+    houses.find((row) => row.code === picked) ??
+    pickPreferredHouse(
       houses,
       recentTrips.map((trip) => trip.code)
     )
-    if (preferred) setCode(preferred.code)
-  }, [houses, recentTrips])
-
-  const house = houses.find((row) => row.code === code) ?? houses.at(0)
 
   if (!house || creating) {
     return (
@@ -62,7 +60,7 @@ export function HouseLanding({
               type="button"
               className="person-chip"
               aria-pressed={row.code === house.code}
-              onClick={() => setCode(row.code)}
+              onClick={() => setPicked(row.code)}
             >
               {row.name}
             </button>
