@@ -1,9 +1,13 @@
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
 import { Link } from "@tanstack/react-router"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import {
+  ArrowRight01Icon,
+  InformationCircleIcon,
+} from "@hugeicons/core-free-icons"
 
+import { HouseBalanceSheet } from "@/components/house/house-balance-sheet"
 import { TransferCard, transferKey } from "@/components/transfer-card"
 import { houseMemberOnCharges, houseNets } from "@/lib/house-ledger"
 import { parseRoomKind } from "@/lib/room-kind"
@@ -105,6 +109,7 @@ export function BalanceHero({
   accountPrompt,
   rows,
   showAllPayments,
+  onExplain,
 }: {
   code: string
   copy: Copy
@@ -114,33 +119,48 @@ export function BalanceHero({
   accountPrompt?: (() => void) | null
   rows: ReactNode[]
   showAllPayments: boolean
+  /** Opens "why this amount", behind an info button next to the label. */
+  onExplain?: () => void
 }) {
   const allDone = stepCount > 0 && paidCount === stepCount
+  // Negative margins keep a 44px target without making the card taller.
+  const explain = onExplain ? (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      aria-label="How this is worked out"
+      title="How this is worked out"
+      className="-my-3 flex size-11 shrink-0 items-center justify-center rounded-full text-primary transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={onExplain}
+    >
+      <HugeiconsIcon icon={InformationCircleIcon} size={18} strokeWidth={2} />
+    </button>
+  ) : null
   return (
     <section
       className="mt-5 overflow-hidden rounded-3xl bg-card"
       aria-labelledby="balance-heading"
     >
       <div className="px-4 pt-5 pb-4">
-        <h2
-          id="balance-heading"
-          className={cn(
-            "text-[15px] font-medium",
-            copy.amount ? "text-muted-foreground" : "sr-only"
-          )}
-        >
-          {copy.label}
-        </h2>
-        <p
-          aria-hidden={copy.amount ? undefined : true}
-          className={cn(
-            "font-display leading-none font-bold tracking-tight tabular-nums",
-            copy.amount ? "mt-1.5 text-[44px]" : "text-[28px]",
-            copy.muted && "text-muted-foreground"
-          )}
-        >
-          {copy.amount ?? copy.label}
-        </p>
+        <div className="flex items-center">
+          <h2
+            id="balance-heading"
+            className={cn(
+              copy.amount
+                ? "text-[15px] font-medium text-muted-foreground"
+                : "font-display text-[28px] leading-none font-bold tracking-tight",
+              copy.muted && "text-muted-foreground"
+            )}
+          >
+            {copy.label}
+          </h2>
+          {explain}
+        </div>
+        {copy.amount ? (
+          <p className="mt-1.5 font-display text-[44px] leading-none font-bold tracking-tight tabular-nums">
+            {copy.amount}
+          </p>
+        ) : null}
         {copy.detail ? (
           <p className="mt-2 text-[15px] text-muted-foreground">
             {copy.detail}
@@ -292,6 +312,7 @@ export function RoomBalanceHero({
 export function HouseBalanceHero({ room }: { room: RoomDto }) {
   const settle = useHouseSettle(room)
   const { actorId, role } = settle
+  const [explaining, setExplaining] = useState(false)
   const nets = useMemo(
     () => houseNets(room.members, room.expenses, room.settlements),
     [room]
@@ -356,7 +377,22 @@ export function HouseBalanceHero({ room }: { room: RoomDto }) {
         showAllPayments={
           room.expenses.length > 0 || room.settlements.length > 0
         }
+        onExplain={
+          actorId && !guestWithoutCharges && room.expenses.length > 0
+            ? () => setExplaining(true)
+            : undefined
+        }
       />
+      {actorId ? (
+        <HouseBalanceSheet
+          room={room}
+          memberId={actorId}
+          nets={nets}
+          transfers={settle.transfers}
+          open={explaining}
+          onOpenChange={setExplaining}
+        />
+      ) : null}
       {settle.sheets}
     </>
   )

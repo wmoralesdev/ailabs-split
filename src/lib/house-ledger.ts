@@ -329,6 +329,152 @@ export function monthBreakdown(
   return rows.reverse()
 }
 
+export type HouseChargePart = {
+  expenseId: string
+  title: string
+  /** Who paid the charge. */
+  paidById: string
+  /** The others' parts when you paid it, your own part when you didn't. */
+  totalCents: number
+  /** Still open after payments. */
+  leftCents: number
+}
+
+export type HouseNetExplanation = {
+  /** Charges you paid that others still owe you for. */
+  youCovered: HouseChargePart[]
+  /** Charges others paid that you still owe for. */
+  coveredForYou: HouseChargePart[]
+  settled: HouseChargePart[]
+  /** Payments beyond every open charge: positive when you paid ahead. */
+  aheadCents: number
+}
+
+type OpenPart = { memberId: string; leftCents: number }
+
+/** Each payment covers that person's oldest parts, then anyone's. */
+function coverOldestFirst(
+  parts: OpenPart[],
+  payments: Array<{ memberId: string; amountCents: number }>
+): number {
+  function take(from: OpenPart[], amountCents: number): number {
+    let left = amountCents
+    for (const part of from) {
+      const used = Math.min(part.leftCents, left)
+      part.leftCents -= used
+      left -= used
+    }
+    return left
+  }
+  let rest = 0
+  for (const payment of payments) {
+    rest += take(
+      parts.filter((part) => part.memberId === payment.memberId),
+      payment.amountCents
+    )
+  }
+  return take(parts, rest)
+}
+
+/**
+ * The open charges behind one member's net. Payments don't say which charge
+ * they are for, so everything up to the last time a payment left this member
+ * square counts as settled, and later payments cover the oldest charges first.
+ * Always adds up: youCovered − coveredForYou + aheadCents = net.
+ */
+export function explainHouseNet(
+  memberId: string,
+  expenses: Array<
+    HouseLedgerExpense & { id: string; title: string; createdAt: string }
+  >,
+  settlements: HouseLedgerSettlement[]
+): HouseNetExplanation {
+  const charges = expenses
+    .filter((expense) => !expense.isPersonal)
+    .map((expense) => {
+      const mine = expense.paidById === memberId
+      const parts: OpenPart[] = expense.shares
+        .filter((share) => (share.memberId === memberId) !== mine)
+        .map((share) => ({
+          memberId: mine ? share.memberId : expense.paidById,
+          leftCents: share.amountCents,
+        }))
+      const totalCents = parts.reduce((sum, part) => sum + part.leftCents, 0)
+      return { expense, mine, parts, totalCents }
+    })
+    .filter((charge) => charge.totalCents > 0)
+    .sort((a, b) => a.expense.createdAt.localeCompare(b.expense.createdAt))
+  const payments = settlements
+    .filter(
+      (row) => row.fromMemberId === memberId || row.toMemberId === memberId
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+
+  let running = 0
+  let seen = 0
+  let settledCharges = 0
+  let settledPayments = 0
+  payments.forEach((payment, index) => {
+    while (
+      seen < charges.length &&
+      charges[seen].expense.createdAt <= payment.createdAt
+    ) {
+      const charge = charges[seen]
+      running += charge.mine ? charge.totalCents : -charge.totalCents
+      seen += 1
+    }
+    running +=
+      payment.fromMemberId === memberId
+        ? payment.amountCents
+        : -payment.amountCents
+    if (running === 0) {
+      settledCharges = seen
+      settledPayments = index + 1
+    }
+  })
+
+  for (const charge of charges.slice(0, settledCharges)) {
+    for (const part of charge.parts) part.leftCents = 0
+  }
+  const open = charges.slice(settledCharges)
+  const recent = payments.slice(settledPayments)
+  const receivedAhead = coverOldestFirst(
+    open.filter((charge) => charge.mine).flatMap((charge) => charge.parts),
+    recent
+      .filter((row) => row.toMemberId === memberId)
+      .map((row) => ({
+        memberId: row.fromMemberId,
+        amountCents: row.amountCents,
+      }))
+  )
+  const paidAhead = coverOldestFirst(
+    open.filter((charge) => !charge.mine).flatMap((charge) => charge.parts),
+    recent
+      .filter((row) => row.fromMemberId === memberId)
+      .map((row) => ({
+        memberId: row.toMemberId,
+        amountCents: row.amountCents,
+      }))
+  )
+
+  const rows: HouseChargePart[] = charges
+    .map(({ expense, parts, totalCents }) => ({
+      expenseId: expense.id,
+      title: expense.title,
+      paidById: expense.paidById,
+      totalCents,
+      leftCents: parts.reduce((sum, part) => sum + part.leftCents, 0),
+    }))
+    .reverse()
+  const unpaid = rows.filter((row) => row.leftCents > 0)
+  return {
+    youCovered: unpaid.filter((row) => row.paidById === memberId),
+    coveredForYou: unpaid.filter((row) => row.paidById !== memberId),
+    settled: rows.filter((row) => row.leftCents === 0),
+    aheadCents: paidAhead - receivedAhead,
+  }
+}
+
 export function dueThisMonth(
   templates: RecurringTemplateDto[],
   occurrences: RecurringOccurrenceDto[],

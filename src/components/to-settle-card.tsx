@@ -2,13 +2,11 @@ import { useMemo, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
-import {
-  ArrowRight01Icon,
-  CheckmarkCircle02Icon,
-} from "@hugeicons/core-free-icons"
+import { CheckmarkCircle02Icon } from "@hugeicons/core-free-icons"
 import { toast } from "sonner"
 
 import { PaymentProofSheet } from "@/components/payment-proof-sheet"
+import { SettlePersonList } from "@/components/settle-person-list"
 import { Button } from "@/components/ui/button"
 import {
   Sheet,
@@ -20,21 +18,17 @@ import {
 } from "@/components/ui/sheet"
 import {
   buildSettleAllCard,
-  candidateDinnerCodes,
-  formatLineAmount,
-  formatLinePayHint,
+  candidateRoomCodes,
   formatPayAllSummary,
   amountWithCode,
-  formatGroupAmount,
   formatSettleDetail,
-  incomingGroups,
   outgoingSettleItems,
+  personBalances,
 } from "@/lib/dinner-settle-all"
 import type { DinnerSettleLine, ReceiveItem } from "@/lib/dinner-settle-all"
 import { homeKeys } from "@/lib/home-keys"
 import { settleLinesQueryOptions } from "@/lib/home-query"
 import { useHiddenRoomCodes } from "@/lib/hidden-rooms"
-import { formatMoney } from "@/lib/settle"
 import { useRecentTrips } from "@/lib/recent-trips"
 import { roomKeys } from "@/lib/room-query"
 import { useSignedInUserId } from "@/lib/use-auth-user"
@@ -47,7 +41,7 @@ function sortSettleLines(
   recent: ReturnType<typeof useRecentTrips>,
   hidden: readonly string[]
 ): DinnerSettleLine[] {
-  const order = candidateDinnerCodes({ recent, yours, hidden })
+  const order = candidateRoomCodes({ recent, yours, hidden })
   const index = new Map(order.map((code, i) => [code, i]))
   return [...lines].sort((a, b) => {
     const left = index.get(a.code.toUpperCase()) ?? Number.MAX_SAFE_INTEGER
@@ -79,7 +73,7 @@ export function ToSettleCard({ yours }: { yours: readonly OwnedRoomDto[] }) {
   }, [hiddenCodes, recent, settleQuery.data, yours])
 
   const card = buildSettleAllCard(lines)
-  const payAll = card ? formatPayAllSummary(card) : null
+  const payAll = card ? formatPayAllSummary(card.lines) : null
   const payItems = card ? outgoingSettleItems(card.lines) : []
   // Loading, or it could not load: never claim "All even" without the answer.
   const unknown = !settleQuery.data
@@ -176,8 +170,10 @@ export function ToSettleCard({ yours }: { yours: readonly OwnedRoomDto[] }) {
   }
 
   const detail = formatSettleDetail(card)
-  const groups = incomingGroups(card.lines)
-  const payLines = card.lines.filter((line) => line.oweCents > 0)
+  const people = personBalances(card.lines)
+  const owesInHouse = card.lines.some(
+    (line) => line.kind === "HOUSEHOLD" && line.oweCents > 0
+  )
   const busy = receiveMutation.isPending || deleteMutation.isPending
   const showCode = card.buckets.length > 1
   const owe = card.buckets
@@ -224,7 +220,7 @@ export function ToSettleCard({ yours }: { yours: readonly OwnedRoomDto[] }) {
       : []),
   ]
 
-  function openDinnerSettle(code: string) {
+  function openSettle(code: string) {
     setListOpen(false)
     void navigate({ to: "/r/$code/settle", params: { code } })
   }
@@ -295,129 +291,14 @@ export function ToSettleCard({ yours }: { yours: readonly OwnedRoomDto[] }) {
             </SheetHeader>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-              {payLines.length > 0 ? (
-                <section>
-                  <h3 className="px-1 pb-1.5 text-[13px] font-medium text-muted-foreground">
-                    You pay
-                  </h3>
-                  <ul className="group-list">
-                    {payLines.map((line) => (
-                      <li key={line.code}>
-                        <button
-                          type="button"
-                          className="group-row-hit w-full text-left"
-                          onClick={() => openDinnerSettle(line.code)}
-                        >
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate font-medium text-foreground">
-                              {line.name}
-                            </span>
-                            <span className="mt-0.5 block text-[13px] text-muted-foreground">
-                              {formatLinePayHint(line)}
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-[15px] font-semibold tabular-nums">
-                            {formatLineAmount(line)}
-                          </span>
-                          <HugeiconsIcon
-                            icon={ArrowRight01Icon}
-                            size={16}
-                            strokeWidth={2}
-                            className="shrink-0 text-muted-foreground"
-                          />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
-
-              {groups.map((group) => {
-                const total = formatGroupAmount(group)
-                const groupLabel = `Marked ${total} from ${group.name} received`
-                return (
-                  <section
-                    key={group.key}
-                    className={
-                      payLines.length > 0 || group !== groups[0] ? "mt-5" : ""
-                    }
-                  >
-                    <h3 className="flex items-baseline justify-between gap-3 px-1 pb-1.5 text-[13px] font-medium text-muted-foreground">
-                      <span className="truncate">From {group.name}</span>
-                      <span className="shrink-0 tabular-nums">{total}</span>
-                    </h3>
-                    <ul className="group-list">
-                      {group.rows.map((row) => {
-                        const amount = formatMoney(
-                          row.amountCents,
-                          row.currency
-                        )
-                        const saving = receivingKey === row.key
-                        return (
-                          <li key={row.key} className="flex items-center">
-                            <button
-                              type="button"
-                              className="group-row-hit min-w-0 flex-1 pr-2 text-left"
-                              onClick={() => openDinnerSettle(row.code)}
-                            >
-                              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                                {row.billName}
-                              </span>
-                              <span className="shrink-0 text-[15px] font-semibold tabular-nums">
-                                {amount}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              aria-label={`Mark ${amount} from ${group.name} for ${row.billName} received`}
-                              title="Mark received"
-                              onClick={() =>
-                                receiveMutation.mutate({
-                                  key: row.key,
-                                  label: `Marked ${amount} from ${group.name} received`,
-                                  items: row.items,
-                                })
-                              }
-                              className="mr-2 flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[saving=true]:text-primary"
-                              data-saving={saving}
-                            >
-                              <HugeiconsIcon
-                                icon={CheckmarkCircle02Icon}
-                                size={24}
-                                strokeWidth={1.75}
-                                className={
-                                  saving ? "motion-safe:animate-pulse" : ""
-                                }
-                              />
-                            </button>
-                          </li>
-                        )
-                      })}
-                      {group.rows.length > 1 ? (
-                        <li>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="group-row-hit w-full justify-center font-semibold text-primary disabled:opacity-50"
-                            onClick={() =>
-                              receiveMutation.mutate({
-                                key: group.key,
-                                label: groupLabel,
-                                items: group.items,
-                              })
-                            }
-                          >
-                            {receivingKey === group.key
-                              ? "Saving…"
-                              : `Mark all ${total} from ${group.name} received`}
-                          </button>
-                        </li>
-                      ) : null}
-                    </ul>
-                  </section>
-                )
-              })}
+              <SettlePersonList
+                people={people}
+                showCode={showCode}
+                receivingKey={receivingKey}
+                disabled={busy}
+                onOpenRoom={openSettle}
+                onReceive={(input) => receiveMutation.mutate(input)}
+              />
             </div>
 
             {payAll ? (
@@ -430,7 +311,9 @@ export function ToSettleCard({ yours }: { yours: readonly OwnedRoomDto[] }) {
                     setProofOpen(true)
                   }}
                 >
-                  I paid all of it
+                  {owesInHouse
+                    ? "I paid all my bills and trips"
+                    : "I paid all of it"}
                 </Button>
               </SheetFooter>
             ) : null}

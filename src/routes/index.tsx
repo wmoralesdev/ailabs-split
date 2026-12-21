@@ -23,6 +23,7 @@ import { PullToRefresh } from "@/components/pull-to-refresh"
 import { RecentTripsList } from "@/components/recent-trips-list"
 import { SiteLogo } from "@/components/site-logo"
 import { Fab } from "@/components/fab"
+import { YourHouses } from "@/components/house/your-houses"
 import { ToSettleCard } from "@/components/to-settle-card"
 import { YourRoomsList } from "@/components/your-rooms-list"
 import { forgetInvite, getPendingInvite } from "@/lib/pending-invite"
@@ -37,6 +38,7 @@ import {
   linkMySeatsOnce,
   myRoomsQueryOptions,
 } from "@/lib/home-query"
+import { householdRooms } from "@/lib/preferred-house"
 import { roomKeys } from "@/lib/room-query"
 import { parseNewSearch } from "@/lib/new-search"
 import { useSignedInUserId } from "@/lib/use-auth-user"
@@ -207,7 +209,10 @@ function HomePage() {
           <div className="animate-rise-delay pb-6">
             {empty ? <EmptyHome /> : null}
             <ToSettleCard yours={yours} />
-            <YourRoomsList rooms={yours} />
+            <YourHouses houses={householdRooms(visibleYours)} />
+            <YourRoomsList
+              rooms={visibleYours.filter((room) => room.kind !== "HOUSEHOLD")}
+            />
             <RecentTripsList
               ownedCodes={yours.map((room) => room.code)}
               yours={yours}

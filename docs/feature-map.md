@@ -34,7 +34,7 @@ flowchart TB
 | Join | Open by code. Trips/bills: pick or add a name (no account). Houses: signed-in claim (housemate or guest). `?as=Name` / `?claim=` reclaim a seat on a new device. |
 | Identity | Seat is a `Member` on the room. Signed-in users can claim a seat (`userId`). Device remembers the last seat in local storage. |
 | Auth | Clerk, same app as ailabs.sv, behind our own sign-in sheet (Google, GitHub, or an emailed code; new emails sign up in the same step). No Clerk widgets. Optional for trips/bills; required to **create a house**, scan receipts, and keep rooms across devices. |
-| Your rooms | Home lists owned/claimed rooms. Hide (per user, not delete) or delete (owner) from the row's edit mode or the room's People tab. Resume last trip unless `?stay=true`. |
+| Your rooms | Home lists owned/claimed rooms. Houses are pinned in their own section (housemates, your balance, and **Add charge** when there is only one); bills and trips go under "Yours". Hide (per user, not delete) or delete (owner) from the row's edit mode (bills and trips) or the room's People tab. Resume last trip unless `?stay=true`. |
 | Invite | On the room's People tab: code, share link, email invites. Personal reclaim links are separate. Pending invite survives sign-in. |
 | Money | Integer **cents** only. Splits: equal / parts (weights) / exact amounts. Nets + min-transfer settle. Personal expenses: payer-only, out of group settle; others see a redacted row. |
 | Pay details | Account number + optional label / savings\|checking. Claimed seats read the signed-in **PayProfile**; unclaimed seats store pay on the member. Never filled from OCR. |
@@ -64,7 +64,7 @@ One restaurant (or similar) check. The room **is** the bill.
 | `/new` create | Bill name (becomes merchant), currency, people. |
 | `/r/$code` | Who-are-you → bill status, owing, scan ticket, pay line, rename (host). |
 | `/r/$code/check` | Itemized editor: lines, qty, modifiers, tax/fee/discount/tip. Per-item split: unassigned, equal, parts, quantity, amount. Draft → confirm (writes one expense + shares) → revert/delete. Precuenta flag from OCR. Host-only edits once a signed-in creator exists; unsigned bills stay open. |
-| `/` settle-all | Cross-bill card: pay everyone you owe across recent dinners in one go. |
+| `/` settle-all | Overall balance across bills, trips and houses. Its sheet lists each person with a bar (who owes whom) and the rooms behind it; mark bills and trips received or paid in one go. House payments are recorded in the house. |
 | `/r/$code/settle` | Same transfer UI as trips, after the bill is confirmed. |
 
 **OCR (bill):** vision draft of items + footer (tax, tip, fees). $0 combo/AYCE rows are dropped (nothing to assign). Duplicate OCR lines that would overshoot the printed total are dropped. Guest count on the ticket is **not** the dining group. Host must be signed in to scan.
@@ -110,7 +110,7 @@ OCR never writes pay account numbers.
 
 | Path | Kind |
 |---|---|
-| `/` | Home: to settle (settle-all dinners), your rooms, recent |
+| `/` | Home: to settle (overall balance, houses included), your houses, your bills and trips, recent |
 | `/new` | Start a bill / trip / house, or join with a code |
 | `/contacts` | Saved people and emails |
 | `/account` | You: profile, emails, theme, sign out |

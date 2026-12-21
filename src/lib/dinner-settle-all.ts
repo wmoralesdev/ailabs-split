@@ -1,5 +1,6 @@
 import { dinnerBill } from "@/lib/dinner-bill"
 import { parseRoomKind } from "@/lib/room-kind"
+import type { RoomKind } from "@/lib/room-kind"
 import {
   computeNetsWithSettlements,
   convertToBase,
@@ -12,15 +13,19 @@ import type { RoomDto } from "@/server/rooms"
 export type DinnerSettleLine = {
   code: string
   name: string
-  kind: "DINNER" | "TRIP"
+  kind: RoomKind
   currency: string
   memberId: string
   oweCents: number
   owedCents: number
   payees: string[]
-  payers: string[]
   outgoing: Transfer[]
   incoming: Transfer[]
+  /**
+   * Member id → the account behind the seat, for seats that have one. A plain
+   * object, because these lines are saved on the device as JSON.
+   */
+  accountKeys: Partial<Record<string, string>>
 }
 
 export type CurrencyBucket = {
@@ -33,7 +38,6 @@ export type SettleAllCard = {
   dinnerCount: number
   buckets: CurrencyBucket[]
   payeeNames: string[]
-  payerNames: string[]
   lines: DinnerSettleLine[]
 }
 
@@ -62,18 +66,16 @@ export function joinPersonNames(names: readonly string[]): string {
   return `${unique.slice(0, -1).join(", ")} and ${unique[unique.length - 1]}`
 }
 
-/** Recent bills and trips plus Yours, minus houses and hidden rooms. */
-export function candidateDinnerCodes(input: {
-  recent: ReadonlyArray<{ code: string; kind?: string }>
-  yours: ReadonlyArray<{ code: string; kind: string }>
+/** Recent rooms plus Yours (bills, trips and houses), minus hidden ones. */
+export function candidateRoomCodes(input: {
+  recent: ReadonlyArray<{ code: string }>
+  yours: ReadonlyArray<{ code: string }>
   hidden: readonly string[]
 }): string[] {
   const hidden = new Set(input.hidden.map(normalizeCode).filter(Boolean))
   const out: string[] = []
   const seen = new Set<string>()
   for (const row of [...input.recent, ...input.yours]) {
-    const kind = parseRoomKind(row.kind ?? "")
-    if (kind !== "DINNER" && kind !== "TRIP") continue
     const code = normalizeCode(row.code)
     if (!code || seen.has(code) || hidden.has(code)) continue
     seen.add(code)
@@ -145,13 +147,12 @@ export function roomTransfers(
   return simplifyTransfers(nets)
 }
 
-/** What this seat still owes or gets back in a bill or trip, if anything. */
+/** What this seat still owes or gets back in a room, if anything. */
 export function dinnerSettleLine(
   room: RoomDto,
   memberId: string
 ): DinnerSettleLine | null {
   const kind = parseRoomKind(room.kind)
-  if (kind !== "DINNER" && kind !== "TRIP") return null
   if (!room.members.some((member) => member.id === memberId)) return null
   if (kind === "DINNER") {
     // A bill counts once its ticket is confirmed.
@@ -184,16 +185,20 @@ export function dinnerSettleLine(
     oweCents,
     owedCents,
     payees: uniqueNames(outgoing.map((transfer) => transfer.toName)),
-    payers: uniqueNames(incoming.map((transfer) => transfer.fromName)),
     outgoing,
     incoming,
+    accountKeys: Object.fromEntries(
+      room.members.flatMap((member) =>
+        member.accountKey ? [[member.id, member.accountKey]] : []
+      )
+    ),
   }
 }
 
 export function buildSettleAllCard(
   lines: readonly DinnerSettleLine[]
 ): SettleAllCard | null {
-  if (lines.length < 2) return null
+  if (lines.length === 0) return null
 
   const bucketOrder: string[] = []
   const byCurrency = new Map<string, CurrencyBucket>()
@@ -212,7 +217,6 @@ export function buildSettleAllCard(
     dinnerCount: lines.length,
     buckets: bucketOrder.map((currency) => byCurrency.get(currency)!),
     payeeNames: uniqueNames(lines.flatMap((line) => line.payees)),
-    payerNames: uniqueNames(lines.flatMap((line) => line.payers)),
     lines: [...lines],
   }
 }
@@ -247,33 +251,22 @@ export function formatSettleHeadlines(card: SettleAllCard): string[] {
   return headlines
 }
 
-/** Sheet subtitle: "2 bills · 1 trip". The sections below name who pays whom. */
+/** Sheet subtitle: "2 bills · 1 trip · 1 house". The list below names people. */
 export function formatSettleDetail(card: SettleAllCard): string {
   const bills = card.lines.filter((line) => line.kind === "DINNER").length
-  const trips = card.lines.length - bills
+  const houses = card.lines.filter((line) => line.kind === "HOUSEHOLD").length
+  const trips = card.lines.length - bills - houses
   const parts: string[] = []
   if (bills > 0) parts.push(`${bills} ${bills === 1 ? "bill" : "bills"}`)
   if (trips > 0) parts.push(`${trips} ${trips === 1 ? "trip" : "trips"}`)
+  if (houses > 0) parts.push(`${houses} ${houses === 1 ? "house" : "houses"}`)
   return parts.join(" · ")
 }
 
-export function formatLineAmount(line: DinnerSettleLine): string {
-  if (line.oweCents > 0) {
-    return formatMoney(line.oweCents, line.currency)
-  }
-  return formatMoney(line.owedCents, line.currency)
-}
-
-export function formatLinePayHint(line: DinnerSettleLine): string {
-  if (line.oweCents > 0 && line.payees.length > 0) {
-    return `Pay ${joinPersonNames(line.payees)}`
-  }
-  if (line.payers.length > 0) {
-    return `From ${joinPersonNames(line.payers)}`
-  }
-  return "Open settle"
-}
-
+/**
+ * What can be marked paid in bulk. Houses stay out: their payments go through
+ * the house screens, which have their own permissions.
+ */
 export function outgoingSettleItems(lines: readonly DinnerSettleLine[]): Array<{
   code: string
   fromMemberId: string
@@ -281,34 +274,37 @@ export function outgoingSettleItems(lines: readonly DinnerSettleLine[]): Array<{
   amountCents: number
   currency: string
 }> {
-  return lines.flatMap((line) =>
-    line.outgoing.map((transfer) => ({
-      code: line.code,
-      fromMemberId: transfer.fromId,
-      toMemberId: transfer.toId,
-      amountCents: transfer.amountCents,
-      currency: line.currency,
-    }))
-  )
+  return lines
+    .filter((line) => line.kind !== "HOUSEHOLD")
+    .flatMap((line) =>
+      line.outgoing.map((transfer) => ({
+        code: line.code,
+        fromMemberId: transfer.fromId,
+        toMemberId: transfer.toId,
+        amountCents: transfer.amountCents,
+        currency: line.currency,
+      }))
+    )
 }
 
-export function formatPayAllSummary(card: SettleAllCard): {
+/** Covers the same rooms as `outgoingSettleItems`. */
+export function formatPayAllSummary(lines: readonly DinnerSettleLine[]): {
   sentence: string
   amountLabel: string
 } | null {
-  const items = outgoingSettleItems(card.lines)
-  if (items.length === 0) return null
-  const sentence =
-    card.payeeNames.length > 0
-      ? `You pay ${joinPersonNames(card.payeeNames)}`
-      : formatSettleDetail(card)
+  const card = buildSettleAllCard(
+    lines.filter((line) => line.kind !== "HOUSEHOLD" && line.oweCents > 0)
+  )
+  if (!card) return null
   const showCode = card.buckets.length > 1
-  const amounts = card.buckets
-    .filter((bucket) => bucket.oweCents > 0)
-    .map((bucket) => amountWithCode(bucket.oweCents, bucket.currency, showCode))
   return {
-    sentence,
-    amountLabel: amounts.join(" · "),
+    sentence: `You pay ${joinPersonNames(card.payeeNames)}`,
+    amountLabel: card.buckets
+      .filter((bucket) => bucket.oweCents > 0)
+      .map((bucket) =>
+        amountWithCode(bucket.oweCents, bucket.currency, showCode)
+      )
+      .join(" · "),
   }
 }
 
@@ -320,81 +316,105 @@ export type ReceiveItem = {
   currency: string
 }
 
-export type ReceiveRow = {
-  /** Stable per bill + payer; one tap marks this bill's share received. */
+export type PersonRow = {
+  /** Stable per room + member; one tap marks this room's part received. */
   key: string
   code: string
-  billName: string
-  amountCents: number
-  currency: string
-  items: ReceiveItem[]
+  roomName: string
+  kind: RoomKind
+  /** Positive = they owe you here. */
+  netCents: number
+  /** What marks it received. Null when you owe, or it is settled in the house. */
+  receive: ReceiveItem[] | null
 }
 
-export type ReceiveGroup = {
-  /** Names are per bill, so one person across bills is matched by name. */
+export type PersonBalance = {
   key: string
   name: string
-  rows: ReceiveRow[]
-  buckets: Array<{ currency: string; cents: number }>
-  items: ReceiveItem[]
+  currency: string
+  /** Positive = they owe you overall. */
+  netCents: number
+  rows: PersonRow[]
 }
 
-/** What each person still owes you, one group per person, bills in order. */
-export function incomingGroups(
+/**
+ * Your balance with each person across rooms, one entry per person and
+ * currency. Seats with an account match by account. The rest match by name,
+ * and join an account when only one account goes by that name.
+ */
+export function personBalances(
   lines: readonly DinnerSettleLine[]
-): ReceiveGroup[] {
-  const order: string[] = []
-  const byKey = new Map<string, ReceiveGroup>()
-  for (const line of lines) {
-    const rowsByPayer = new Map<string, ReceiveRow>()
-    for (const transfer of line.incoming) {
-      const name = transfer.fromName.trim()
-      const key = name.toLocaleLowerCase()
-      let group = byKey.get(key)
-      if (!group) {
-        group = { key, name, rows: [], buckets: [], items: [] }
-        byKey.set(key, group)
-        order.push(key)
-      }
-      const item: ReceiveItem = {
-        code: line.code,
-        fromMemberId: transfer.fromId,
-        toMemberId: transfer.toId,
-        amountCents: transfer.amountCents,
-        currency: line.currency,
-      }
-      let row = rowsByPayer.get(key)
-      if (!row) {
-        row = {
-          key: `${line.code}:${key}`,
-          code: line.code,
-          billName: line.name,
-          amountCents: 0,
-          currency: line.currency,
-          items: [],
-        }
-        rowsByPayer.set(key, row)
-        group.rows.push(row)
-      }
-      row.amountCents += transfer.amountCents
-      row.items.push(item)
-      group.items.push(item)
-      const bucket = group.buckets.find((b) => b.currency === line.currency)
-      if (bucket) bucket.cents += transfer.amountCents
-      else
-        group.buckets.push({
-          currency: line.currency,
-          cents: transfer.amountCents,
-        })
-    }
-  }
-  return order.map((key) => byKey.get(key)!)
-}
+): PersonBalance[] {
+  const entries = lines.flatMap((line) => [
+    ...line.incoming.map((transfer) => ({
+      line,
+      transfer,
+      memberId: transfer.fromId,
+      name: transfer.fromName.trim(),
+      netCents: transfer.amountCents,
+    })),
+    ...line.outgoing.map((transfer) => ({
+      line,
+      transfer,
+      memberId: transfer.toId,
+      name: transfer.toName.trim(),
+      netCents: -transfer.amountCents,
+    })),
+  ])
 
-/** "$27.29" or "$27.29 · Q40.00 GTQ" when a person owes in several currencies. */
-export function formatGroupAmount(group: ReceiveGroup): string {
-  const showCode = group.buckets.length > 1
-  return group.buckets
-    .map((bucket) => amountWithCode(bucket.cents, bucket.currency, showCode))
-    .join(" · ")
+  // Name → its account, or null when several accounts share the name.
+  const accountByName = new Map<string, string | null>()
+  for (const { line, memberId, name } of entries) {
+    const account = line.accountKeys[memberId]
+    if (!account) continue
+    const nameKey = name.toLocaleLowerCase()
+    const known = accountByName.get(nameKey)
+    accountByName.set(
+      nameKey,
+      known === undefined || known === account ? account : null
+    )
+  }
+
+  const people = new Map<string, PersonBalance>()
+  for (const { line, transfer, memberId, name, netCents } of entries) {
+    const nameKey = name.toLocaleLowerCase()
+    const personKey =
+      line.accountKeys[memberId] ??
+      accountByName.get(nameKey) ??
+      `name:${nameKey}`
+    const key = `${personKey}:${line.currency}`
+    let person = people.get(key)
+    if (!person) {
+      person = { key, name, currency: line.currency, netCents: 0, rows: [] }
+      people.set(key, person)
+    }
+    person.netCents += netCents
+    person.rows.push({
+      key: `${line.code}:${memberId}`,
+      code: line.code,
+      roomName: line.name,
+      kind: line.kind,
+      netCents,
+      receive:
+        netCents > 0 && line.kind !== "HOUSEHOLD"
+          ? [
+              {
+                code: line.code,
+                fromMemberId: transfer.fromId,
+                toMemberId: transfer.toId,
+                amountCents: transfer.amountCents,
+                currency: line.currency,
+              },
+            ]
+          : null,
+    })
+  }
+
+  // Who owes you most first, down to who you owe most; currencies together.
+  const currencies = [...new Set(lines.map((line) => line.currency))]
+  return [...people.values()].sort(
+    (a, b) =>
+      currencies.indexOf(a.currency) - currencies.indexOf(b.currency) ||
+      b.netCents - a.netCents
+  )
 }
