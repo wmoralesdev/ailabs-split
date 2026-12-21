@@ -15,7 +15,7 @@ import { PwaInstallPrompt } from "@/components/pwa-install-prompt"
 import { PwaUpdatePrompt } from "@/components/pwa-update-prompt"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
-import { authQueryOptions } from "@/lib/auth-query"
+import { resolveAuth } from "@/lib/auth-query"
 import { clerkUiEnabled } from "@/lib/clerk-ui"
 import { setupQueryPersist } from "@/lib/query-persist"
 import appCss from "../styles.css?url"
@@ -36,9 +36,8 @@ export const Route = createRootRouteWithContext<{
 }>()({
   beforeLoad: async ({ context }) => {
     try {
-      return await context.queryClient.ensureQueryData(authQueryOptions)
+      return await resolveAuth(context.queryClient)
     } catch {
-      context.queryClient.removeQueries({ queryKey: authQueryOptions.queryKey })
       return { userId: null }
     }
   },

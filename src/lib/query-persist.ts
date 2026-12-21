@@ -1,6 +1,7 @@
 import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister"
 import type { QueryClient } from "@tanstack/react-query"
 import { persistQueryClient } from "@tanstack/react-query-persist-client"
+import type { PersistedClient } from "@tanstack/react-query-persist-client"
 
 import { ADD_EXPENSE_MUTATION_KEY } from "@/lib/add-expense-mutation"
 
@@ -40,6 +41,30 @@ export function clearLegacyRoomCaches(): void {
   }
 }
 
+/**
+ * Before the cache was tied to an account it was saved with no buster, and
+ * restoring it now would drop it whole. Keep the expenses still waiting to be
+ * sent; the rooms in it use old keys and are fetched again.
+ */
+function adoptUnownedCache(buster: string): void {
+  try {
+    const raw = window.localStorage.getItem(PERSIST_KEY)
+    if (!raw) return
+    const saved = JSON.parse(raw) as PersistedClient
+    if (saved.buster !== "") return
+    window.localStorage.setItem(
+      PERSIST_KEY,
+      JSON.stringify({
+        ...saved,
+        buster,
+        clientState: { ...saved.clientState, queries: [] },
+      })
+    )
+  } catch {
+    // Unreadable cache: the restore discards it.
+  }
+}
+
 let stopPersist: (() => void) | undefined
 
 /**
@@ -54,8 +79,21 @@ export function setupQueryPersist(
 
   stopPersist?.()
 
+  const buster = persistBuster(userId)
+  adoptUnownedCache(buster)
+
+  // Saves are throttled, so one can land after stopping. It must not bring
+  // back what signing out just erased.
+  let active = true
+  const storage = window.localStorage
   const persister = createAsyncStoragePersister({
-    storage: window.localStorage,
+    storage: {
+      getItem: (key) => storage.getItem(key),
+      setItem: (key, value) => {
+        if (active) storage.setItem(key, value)
+      },
+      removeItem: (key) => storage.removeItem(key),
+    },
     key: PERSIST_KEY,
   })
 
@@ -63,7 +101,7 @@ export function setupQueryPersist(
     queryClient,
     persister,
     maxAge: PERSIST_MAX_AGE_MS,
-    buster: persistBuster(userId),
+    buster,
     dehydrateOptions: {
       shouldDehydrateQuery: (query) => {
         const root = query.queryKey[0]
@@ -98,6 +136,7 @@ export function setupQueryPersist(
   window.addEventListener("pageshow", onPageShow)
 
   const stop = () => {
+    active = false
     unsubscribe()
     window.removeEventListener("online", onOnline)
     document.removeEventListener("visibilitychange", onVisibility)

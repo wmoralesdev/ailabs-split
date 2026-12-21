@@ -18,6 +18,19 @@ export const authQueryOptions = queryOptions({
   retry: false,
 })
 
+/**
+ * Who is signed in, for the root `beforeLoad`. A known account is answered
+ * from memory, so moving between tabs never waits for the server. Signed out
+ * is asked again each time: the person may have signed in elsewhere.
+ */
+export async function resolveAuth(
+  queryClient: QueryClient
+): Promise<AuthState> {
+  const cached = queryClient.getQueryData<AuthState>(authQueryKey)
+  if (cached?.userId) return cached
+  return queryClient.fetchQuery({ ...authQueryOptions, staleTime: 0 })
+}
+
 export function isSignInRequiredError(error: unknown): boolean {
   if (error instanceof Error) return error.message === SIGN_IN_REQUIRED
   if (typeof error === "object" && error !== null && "message" in error) {

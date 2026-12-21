@@ -18,7 +18,6 @@ import {
 import { hideRoomLocal } from "@/lib/hidden-rooms"
 import { forgetInvite } from "@/lib/pending-invite"
 import { forgetRecentTrip } from "@/lib/recent-trips"
-import { forgetRoomCache } from "@/lib/room-cache"
 import { roomKeys } from "@/lib/room-query"
 import { useSignedInUserId } from "@/lib/use-auth-user"
 import { cn } from "@/lib/utils"
@@ -111,7 +110,6 @@ export function RoomExitControl({
     mutationFn: async () => {
       await deleteRoom({ data: { code } })
       queryClient.removeQueries({ queryKey: roomKeys.room(code) })
-      forgetRoomCache(code)
       forgetRecentTrip(code)
       forgetInvite(code)
     },
