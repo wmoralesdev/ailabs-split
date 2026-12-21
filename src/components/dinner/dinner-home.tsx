@@ -10,6 +10,7 @@ import {
 import { RoomBalanceHero } from "@/components/balance-hero"
 import { RenameDinnerSheet } from "@/components/dinner/dinner-name"
 import { PullToRefresh } from "@/components/pull-to-refresh"
+import { RoomExitControl } from "@/components/room-exit-control"
 import { MyPayLine, PayProfileSheet } from "@/components/pay-profile-sheet"
 import { TicketPhotoPicker } from "@/components/ticket-photo-picker"
 import { Button } from "@/components/ui/button"
@@ -193,7 +194,7 @@ export function DinnerHome({
           ) : null}
         </section>
 
-        <div className="mt-8 mb-4 flex flex-col">
+        <div className="mt-8 mb-4 flex flex-col gap-3">
           {confirmed ? (
             <button
               type="button"
@@ -202,6 +203,15 @@ export function DinnerHome({
             >
               Share summary
             </button>
+          ) : null}
+          {room.owned ? (
+            <RoomExitControl
+              code={room.code}
+              name={room.name}
+              kind={room.kind}
+              owned
+              placement="page"
+            />
           ) : null}
         </div>
       </main>
