@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from "react"
-
 import { safeRedirectPath } from "@/lib/auth-session"
+import { useTabStore } from "@/stores/tab-store"
+import { isBrowser } from "@/stores/safe-storage"
 
 /**
  * Sign-in lives in a modal over the current screen, not on its own route.
@@ -16,16 +16,8 @@ export type AuthModalState = {
 /** Survives the OAuth round trip (Google, GitHub) in this tab. */
 const REDIRECT_KEY = "split:auth-redirect"
 
-let state: AuthModalState = { open: false, redirect: "/" }
-const listeners = new Set<() => void>()
-
-function emit(next: AuthModalState) {
-  state = next
-  for (const listener of listeners) listener()
-}
-
 function currentPath(): string {
-  if (typeof window === "undefined") return "/"
+  if (!isBrowser()) return "/"
   return `${window.location.pathname}${window.location.search}`
 }
 
@@ -39,7 +31,7 @@ function storeRedirect(redirect: string) {
 
 /** Redirect saved before an OAuth hop, if this tab has one. */
 export function storedAuthRedirect(): string | undefined {
-  if (typeof window === "undefined") return undefined
+  if (!isBrowser()) return undefined
   try {
     return safeRedirectPath(window.sessionStorage.getItem(REDIRECT_KEY))
   } catch {
@@ -48,29 +40,17 @@ export function storedAuthRedirect(): string | undefined {
 }
 
 export function openAuthModal(options: { redirect?: string } = {}) {
+  if (!isBrowser()) return
   const redirect =
     safeRedirectPath(options.redirect) ?? safeRedirectPath(currentPath()) ?? "/"
   storeRedirect(redirect)
-  emit({ open: true, redirect })
+  useTabStore.getState().openAuthModal(redirect)
 }
 
 export function closeAuthModal() {
-  emit({ ...state, open: false })
+  useTabStore.getState().closeAuthModal()
 }
-
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
-}
-
-const serverState: AuthModalState = { open: false, redirect: "/" }
 
 export function useAuthModal(): AuthModalState {
-  return useSyncExternalStore(
-    subscribe,
-    () => state,
-    () => serverState
-  )
+  return useTabStore((state) => state.authModal)
 }

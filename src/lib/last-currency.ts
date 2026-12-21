@@ -1,17 +1,20 @@
-const STORAGE_PREFIX = "split:last-currency:"
+import { useDeviceStore, useLastCurrencyForRoom } from "@/stores/device-store"
+import { LEGACY_LAST_CURRENCY_PREFIX } from "@/stores/device-data"
+
+export { useLastCurrencyForRoom }
 
 export function lastCurrencyStorageKey(roomCode: string): string {
-  return `${STORAGE_PREFIX}${roomCode.toUpperCase()}`
+  return `${LEGACY_LAST_CURRENCY_PREFIX}${roomCode.toUpperCase()}`
 }
 
 export function rememberLastCurrency(roomCode: string, currency: string): void {
-  if (typeof window === "undefined") return
-  window.localStorage.setItem(lastCurrencyStorageKey(roomCode), currency)
+  useDeviceStore.getState().rememberLastCurrency(roomCode, currency)
 }
 
 export function recallLastCurrency(roomCode: string): string | null {
-  if (typeof window === "undefined") return null
-  return window.localStorage.getItem(lastCurrencyStorageKey(roomCode))
+  return (
+    useDeviceStore.getState().lastCurrencyByRoom[roomCode.toUpperCase()] ?? null
+  )
 }
 
 /** Last picked currency for this trip if still allowed; otherwise base. */

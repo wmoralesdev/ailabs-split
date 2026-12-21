@@ -18,9 +18,9 @@ import {
 import {
   dismissInstallPrompt,
   isInstallDismissed,
-  isInstallEligible,
   isIosDevice,
   isStandaloneDisplay,
+  useInstallEligible,
 } from "@/lib/pwa-install"
 import type { BeforeInstallPromptEvent } from "@/lib/pwa-install"
 
@@ -34,31 +34,22 @@ function PwaInstallPrompt() {
     null
   )
   const [ios, setIos] = useState(false)
-  const [eligible, setEligible] = useState(() =>
-    typeof window === "undefined" ? false : isInstallEligible()
-  )
+  const eligible = useInstallEligible()
 
   useEffect(() => {
     if (isStandaloneDisplay() || isInstallDismissed()) return
 
     setIos(isIosDevice())
-    setEligible(isInstallEligible())
 
     const onBeforeInstall = (event: Event) => {
       event.preventDefault()
       setDeferred(event as BeforeInstallPromptEvent)
     }
 
-    const onEligible = () => {
-      setEligible(true)
-    }
-
     window.addEventListener("beforeinstallprompt", onBeforeInstall)
-    window.addEventListener("split:pwa-install-eligible", onEligible)
 
     return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstall)
-      window.removeEventListener("split:pwa-install-eligible", onEligible)
     }
   }, [])
 

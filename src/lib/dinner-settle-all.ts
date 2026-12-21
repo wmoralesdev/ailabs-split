@@ -1,4 +1,5 @@
 import { dinnerBill } from "@/lib/dinner-bill"
+import { listHiddenRoomCodes } from "@/lib/hidden-rooms"
 import { parseRoomKind } from "@/lib/room-kind"
 import {
   computeNetsWithSettlements,
@@ -37,8 +38,6 @@ export type SettleAllCard = {
   lines: DinnerSettleLine[]
 }
 
-const HIDDEN_KEY = "split:hidden-rooms"
-
 function normalizeCode(code: string): string {
   return code.trim().toUpperCase()
 }
@@ -70,23 +69,7 @@ export function joinPersonNames(names: readonly string[]): string {
  */
 export function readHiddenDinnerCodes(extra: readonly string[] = []): string[] {
   const fromExtra = extra.map(normalizeCode).filter(Boolean)
-  if (typeof window === "undefined") {
-    return Array.from(new Set(fromExtra))
-  }
-  try {
-    const raw = window.localStorage.getItem(HIDDEN_KEY)
-    if (!raw) return Array.from(new Set(fromExtra))
-    const parsed: unknown = JSON.parse(raw)
-    const stored = Array.isArray(parsed)
-      ? parsed
-          .filter((value): value is string => typeof value === "string")
-          .map(normalizeCode)
-          .filter(Boolean)
-      : []
-    return Array.from(new Set([...fromExtra, ...stored]))
-  } catch {
-    return Array.from(new Set(fromExtra))
-  }
+  return Array.from(new Set([...fromExtra, ...listHiddenRoomCodes()]))
 }
 
 /** Recent bills and trips plus Yours, minus houses and hidden rooms. */

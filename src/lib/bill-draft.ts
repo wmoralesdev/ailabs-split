@@ -1,6 +1,7 @@
 import { emptyCheckPayload } from "@/lib/dinner-split"
 import type { CheckPayload } from "@/lib/dinner-split"
 import type { RoomDto } from "@/server/rooms"
+import { useBillDraft, useTabStore } from "@/stores/tab-store"
 
 /**
  * A bill started without a ticket. It stays on this device (sessionStorage,
@@ -23,9 +24,9 @@ export type BillDraft = {
   payload: CheckPayload
 }
 
-const KEY = "split:bill-draft"
-
 export const DRAFT_CREATOR_ID = "draft-me"
+
+export { useBillDraft }
 
 export function newDraftPersonId(): string {
   return `draft-${crypto.randomUUID()}`
@@ -49,50 +50,15 @@ export function startBillDraft(input: {
 }
 
 export function loadBillDraft(): BillDraft | null {
-  try {
-    const raw = window.sessionStorage.getItem(KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as {
-      [K in keyof BillDraft]?: unknown
-    }
-    if (
-      typeof parsed.name !== "string" ||
-      typeof parsed.currency !== "string" ||
-      !Array.isArray(parsed.people) ||
-      parsed.people.length === 0 ||
-      typeof parsed.paidById !== "string" ||
-      typeof parsed.payload !== "object" ||
-      parsed.payload === null
-    ) {
-      return null
-    }
-    return {
-      name: parsed.name,
-      currency: parsed.currency,
-      people: parsed.people as BillDraftPerson[],
-      paidById: parsed.paidById,
-      isPrecuenta: parsed.isPrecuenta === true,
-      payload: parsed.payload as CheckPayload,
-    }
-  } catch {
-    return null
-  }
+  return useTabStore.getState().billDraft
 }
 
 export function saveBillDraft(draft: BillDraft): void {
-  try {
-    window.sessionStorage.setItem(KEY, JSON.stringify(draft))
-  } catch {
-    // Private mode or full storage: the draft just won't survive a refresh.
-  }
+  useTabStore.getState().saveBillDraft(draft)
 }
 
 export function clearBillDraft(): void {
-  try {
-    window.sessionStorage.removeItem(KEY)
-  } catch {
-    // Nothing to clear.
-  }
+  useTabStore.getState().clearBillDraft()
 }
 
 /** Worth a "leave without saving?" prompt: items, or someone besides you. */
