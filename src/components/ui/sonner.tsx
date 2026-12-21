@@ -1,5 +1,6 @@
 import { Toaster as Sonner  } from "sonner"
 import type {ToasterProps} from "sonner";
+import type { CSSProperties } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { CheckmarkCircle02Icon, InformationCircleIcon, Alert02Icon, MultiplicationSignCircleIcon, Loading03Icon } from "@hugeicons/core-free-icons"
 
@@ -16,6 +17,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
       offset={12}
       mobileOffset={{ top: 10, left: 12, right: 12 }}
       gap={8}
+      // Span the whole viewport (minus the 12px gutters) at every width, not
+      // Sonner's fixed 356px column. The toaster is fixed, so 100% is the viewport.
+      style={{ "--width": "calc(100% - 24px)" } as CSSProperties}
       icons={{
         success: (
           <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2.2} className="size-4" />
