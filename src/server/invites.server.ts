@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma"
 import { parseRoomKind } from "@/lib/room-kind"
 import {
   findUserIdByEmail,
+  primaryEmailForUser,
   verifiedEmailsForUser,
 } from "@/server/clerk-users.server"
 import { appOrigin, emailConfigured, sendEmail } from "@/server/email.server"
@@ -91,11 +92,94 @@ export async function rememberContacts(
   }
 }
 
+/**
+ * Save one person as a contact without counting it as a new room: they
+ * joined a room the owner already added them to. Fills in their email when
+ * the owner only had their name. Never throws.
+ */
+async function rememberJoinedContact(
+  ownerUserId: string,
+  person: { name: string; email: string | null }
+): Promise<void> {
+  const name = person.name.trim()
+  if (!name) return
+  const email = person.email ? normalizeEmail(person.email) : null
+  const now = new Date()
+  try {
+    if (email) {
+      const byEmail = await prisma.contact.findFirst({
+        where: {
+          ownerUserId,
+          OR: [{ key: email }, { emails: { has: email } }],
+        },
+      })
+      if (byEmail) return
+      const byName = await prisma.contact.findFirst({
+        where: {
+          ownerUserId,
+          email: null,
+          name: { equals: name, mode: "insensitive" },
+        },
+      })
+      if (byName) {
+        await prisma.contact.update({
+          where: { id: byName.id },
+          data: { key: email, email, emails: [email], lastUsedAt: now },
+        })
+        return
+      }
+      await prisma.contact.create({
+        data: { ownerUserId, name, key: email, email, emails: [email] },
+      })
+      return
+    }
+    const sameName = await prisma.contact.findFirst({
+      where: { ownerUserId, name: { equals: name, mode: "insensitive" } },
+    })
+    if (sameName) return
+    await prisma.contact.create({
+      data: { ownerUserId, name, key: contactKey(name), email: null },
+    })
+  } catch (error) {
+    console.error("[contacts] could not save joined contact", error)
+  }
+}
+
+/**
+ * Someone signed in just took a seat: save them in the contacts of whoever
+ * created the room (and of whoever invited them, when that's someone else),
+ * under the name the room knows them by. Never throws.
+ */
+export async function rememberJoiner(input: {
+  memberId: string
+  userId: string
+  invitedByUserId?: string | null
+}): Promise<void> {
+  try {
+    const member = await prisma.member.findUnique({
+      where: { id: input.memberId },
+      select: { name: true, room: { select: { ownerUserId: true } } },
+    })
+    if (!member) return
+    const owners = [
+      ...new Set([member.room.ownerUserId, input.invitedByUserId]),
+    ].filter((id): id is string => Boolean(id) && id !== input.userId)
+    if (owners.length === 0) return
+    const email = await primaryEmailForUser(input.userId)
+    for (const ownerUserId of owners) {
+      await rememberJoinedContact(ownerUserId, { name: member.name, email })
+    }
+  } catch (error) {
+    console.error("[contacts] could not remember joiner", error)
+  }
+}
+
 /** Tie a seat to an account unless the account already sits elsewhere in the room. */
 async function linkSeat(
   roomId: string,
   memberId: string,
-  userId: string
+  userId: string,
+  invitedByUserId?: string | null
 ): Promise<boolean> {
   const taken = await prisma.member.count({ where: { roomId, userId } })
   if (taken > 0) return false
@@ -103,7 +187,9 @@ async function linkSeat(
     where: { id: memberId, userId: null },
     data: { userId },
   })
-  return updated.count > 0
+  if (updated.count === 0) return false
+  await rememberJoiner({ memberId, userId, invitedByUserId })
+  return true
 }
 
 async function loadSummaryRoom(roomId: string) {
@@ -235,7 +321,12 @@ export async function inviteSeats(input: {
     if (!member.userId) {
       accountId = await findUserIdByEmail(email)
       if (accountId && accountId !== input.inviterUserId) {
-        linked = await linkSeat(room.id, member.id, accountId)
+        linked = await linkSeat(
+          room.id,
+          member.id,
+          accountId,
+          input.inviterUserId
+        )
         if (linked) member.userId = accountId
       }
     }
@@ -364,7 +455,14 @@ export async function acceptInviteToken(
   if (invite.member.userId && invite.member.userId !== userId) {
     throw new Error("Someone already took this spot")
   }
-  if (!(await linkSeat(invite.room.id, invite.member.id, userId))) {
+  if (
+    !(await linkSeat(
+      invite.room.id,
+      invite.member.id,
+      userId,
+      invite.invitedByUserId
+    ))
+  ) {
     throw new Error("Someone already took this spot")
   }
   await markAccepted(invite.id)

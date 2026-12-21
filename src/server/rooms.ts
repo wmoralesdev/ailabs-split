@@ -10,6 +10,7 @@ import {
 import {
   afterPeopleAdded,
   linkPendingSeatsForUser,
+  rememberJoiner,
 } from "@/server/invites.server"
 import { notifyNewExpense, notifyPayments } from "@/server/notifications.server"
 import { assertHostDinnerEdit } from "@/lib/dinner-bill"
@@ -585,10 +586,11 @@ async function linkSeatToUser(
   if (!userId) return
   const taken = await prisma.member.count({ where: { roomId, userId } })
   if (taken > 0) return
-  await prisma.member.updateMany({
+  const updated = await prisma.member.updateMany({
     where: { id: memberId, userId: null },
     data: { userId },
   })
+  if (updated.count > 0) await rememberJoiner({ memberId, userId })
 }
 
 export const createRoom = createServerFn({ method: "POST" })
@@ -825,13 +827,16 @@ export const joinRoom = createServerFn({ method: "POST" })
       (await prisma.member.count({
         where: { roomId: existing.id, userId: authUserId },
       })) > 0
-    await prisma.member.create({
+    const joined = await prisma.member.create({
       data: {
         roomId: existing.id,
         name: data.memberName,
         ...(authUserId && !seatTaken ? { userId: authUserId } : {}),
       },
     })
+    if (joined.userId) {
+      await rememberJoiner({ memberId: joined.id, userId: joined.userId })
+    }
 
     const roomAnon = await loadRoomByCode(data.code)
     if (!roomAnon) throw new Error("Trip not found")

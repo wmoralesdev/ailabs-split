@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start"
 import { getRequestHeader } from "@tanstack/react-start/server"
 
 import { getAuthUserId } from "@/server/auth-user.server"
+import { rememberJoiner } from "@/server/invites.server"
 import { getRoomByCode } from "@/server/rooms"
 import type { RoomDto } from "@/server/rooms"
 import { assertHostDinnerEdit } from "@/lib/dinner-bill"
@@ -144,6 +145,7 @@ export const savePayDetails = createServerFn({ method: "POST" })
           },
         })
         await writeProfile(authUserId, fields)
+        await rememberJoiner({ memberId: target.id, userId: authUserId })
       } else {
         await prisma.member.update({
           where: { id: target.id },

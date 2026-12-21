@@ -78,7 +78,7 @@ import {
   itemizedExpenseShares,
   syncItemizedCheck,
 } from "@/server/itemized-expense.server"
-import { afterPeopleAdded } from "@/server/invites.server"
+import { afterPeopleAdded, rememberJoiner } from "@/server/invites.server"
 import {
   notifyHouseOwner,
   notifyNewExpense,
@@ -296,6 +296,7 @@ export const claimHousemate = createServerFn({ method: "POST" })
       }
       throw error
     }
+    await rememberJoiner({ memberId: seat.id, userId })
 
     const room = await getRoomByCode({
       data: { code: house.code, viewerMemberId: seat.id },
@@ -330,6 +331,7 @@ export const joinHouseAsHousemate = createServerFn({ method: "POST" })
         joinedOn: isoDateToUtc(localIsoDate()),
       },
     })
+    await rememberJoiner({ memberId: created.id, userId })
     const room = await getRoomByCode({
       data: { code: house.code, viewerMemberId: created.id },
     })
