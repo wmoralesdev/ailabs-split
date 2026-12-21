@@ -1,25 +1,20 @@
 import { useEffect, useRef, useState } from "react"
 
-import { COOKIE_CONSENT_KEY, COOKIE_CONSENT_VALUE } from "@/lib/site-notice-ack"
+import { acceptSiteNotice, useSiteNoticeAccepted } from "@/lib/site-notice-ack"
 
 /** Layouts subtract this so the notice takes its own room instead of covering. */
 const HEIGHT_VAR = "--site-notice-height"
 
 export function SiteNotice() {
-  const [visible, setVisible] = useState(false)
+  const accepted = useSiteNoticeAccepted()
+  const [mounted, setMounted] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    try {
-      if (
-        window.localStorage.getItem(COOKIE_CONSENT_KEY) !== COOKIE_CONSENT_VALUE
-      ) {
-        setVisible(true)
-      }
-    } catch {
-      setVisible(true)
-    }
+    setMounted(true)
   }, [])
+
+  const visible = mounted && !accepted
 
   // Publish the docked height; the page shrinks by it while it shows.
   useEffect(() => {
@@ -40,12 +35,7 @@ export function SiteNotice() {
   if (!visible) return null
 
   function accept() {
-    try {
-      window.localStorage.setItem(COOKIE_CONSENT_KEY, COOKIE_CONSENT_VALUE)
-    } catch {
-      // Private mode can block storage; hide for this visit anyway.
-    }
-    setVisible(false)
+    acceptSiteNotice()
   }
 
   return (

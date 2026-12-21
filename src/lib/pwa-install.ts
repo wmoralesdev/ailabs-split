@@ -1,18 +1,26 @@
-const DISMISS_KEY = "split:pwa-install-dismissed"
-const ELIGIBLE_KEY = "split:pwa-install-eligible"
-const DISMISS_MS = 1000 * 60 * 60 * 24 * 14 // 14 days
+import {
+  useDeviceStore,
+  useInstallDismissed,
+  useInstallEligible,
+} from "@/stores/device-store"
+import { isBrowser } from "@/stores/safe-storage"
+import { isDismissedUntil } from "@/stores/device-data"
 
 export type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>
 }
 
+export { useInstallEligible, useInstallDismissed }
+
 export function isStandaloneDisplay(): boolean {
   if (typeof window === "undefined") return true
   const media = window.matchMedia("(display-mode: standalone)").matches
   const iosStandalone =
     "standalone" in window.navigator &&
-    Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone)
+    Boolean(
+      (window.navigator as Navigator & { standalone?: boolean }).standalone
+    )
   return media || iosStandalone
 }
 
@@ -26,27 +34,20 @@ export function isIosDevice(): boolean {
 }
 
 export function isInstallDismissed(): boolean {
-  if (typeof window === "undefined") return true
-  const raw = window.localStorage.getItem(DISMISS_KEY)
-  if (!raw) return false
-  const until = Number.parseInt(raw, 10)
-  if (!Number.isFinite(until)) return false
-  return Date.now() < until
+  if (!isBrowser()) return true
+  return isDismissedUntil(useDeviceStore.getState().installDismissedUntil)
 }
 
 export function dismissInstallPrompt(): void {
-  if (typeof window === "undefined") return
-  window.localStorage.setItem(DISMISS_KEY, String(Date.now() + DISMISS_MS))
+  useDeviceStore.getState().dismissInstallPrompt()
 }
 
 /** Call after first successful create or join so the install banner can appear. */
 export function markInstallEligible(): void {
-  if (typeof window === "undefined") return
-  window.localStorage.setItem(ELIGIBLE_KEY, "1")
-  window.dispatchEvent(new Event("split:pwa-install-eligible"))
+  useDeviceStore.getState().markInstallEligible()
 }
 
 export function isInstallEligible(): boolean {
-  if (typeof window === "undefined") return false
-  return window.localStorage.getItem(ELIGIBLE_KEY) === "1"
+  if (!isBrowser()) return false
+  return useDeviceStore.getState().installEligible
 }

@@ -1,45 +1,29 @@
 import type { RoomKind } from "@/lib/room-kind"
+import {
+  useDeviceStore,
+  useLastCurrency,
+  useLastKind,
+} from "@/stores/device-store"
 
 export type { RoomKind }
 export type LandingKind = RoomKind
 
-const KIND_KEY = "split:last-kind"
-const CURRENCY_KEY = "split:last-currency"
-
-function read(key: string): string | null {
-  if (typeof window === "undefined") return null
-  try {
-    return window.localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-
-function write(key: string, value: string) {
-  if (typeof window === "undefined") return
-  try {
-    window.localStorage.setItem(key, value)
-  } catch {
-    // Private mode or full storage: defaults just won't stick.
-  }
-}
+export { useLastKind, useLastCurrency }
 
 export function getLastKind(): LandingKind | null {
-  const raw = read(KIND_KEY)
-  if (raw === "TRIP" || raw === "DINNER" || raw === "HOUSEHOLD") return raw
-  return null
+  return useDeviceStore.getState().lastKind
 }
 
 export function rememberKind(kind: LandingKind) {
-  write(KIND_KEY, kind)
+  useDeviceStore.getState().rememberKind(kind)
 }
 
 export function getLastCurrency(): string | null {
-  return read(CURRENCY_KEY)
+  return useDeviceStore.getState().lastCurrency
 }
 
 export function rememberCurrency(currency: string) {
-  write(CURRENCY_KEY, currency)
+  useDeviceStore.getState().rememberCurrency(currency)
 }
 
 const DEFAULT_DINNER_NAME =
