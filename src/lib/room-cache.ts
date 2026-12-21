@@ -36,6 +36,8 @@ function normalizeRoomDto(room: RoomDto): RoomDto {
       ...member,
       mine: member.mine === true,
       linked: member.linked === true,
+      accountKey:
+        typeof member.accountKey === "string" ? member.accountKey : null,
       invited: member.invited === true,
     })),
     fxCalibrationSamples: Array.isArray(room.fxCalibrationSamples)

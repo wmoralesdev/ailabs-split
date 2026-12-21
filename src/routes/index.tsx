@@ -22,11 +22,13 @@ import { PullToRefresh } from "@/components/pull-to-refresh"
 import { RecentTripsList } from "@/components/recent-trips-list"
 import { SiteLogo } from "@/components/site-logo"
 import { Fab } from "@/components/fab"
+import { YourHouses } from "@/components/house/your-houses"
 import { ToSettleCard } from "@/components/to-settle-card"
 import { YourRoomsList } from "@/components/your-rooms-list"
 import { forgetInvite, getPendingInvite } from "@/lib/pending-invite"
 import { listRecentTrips } from "@/lib/recent-trips"
 import { useOnlineStatus } from "@/lib/online-status"
+import { householdRooms } from "@/lib/preferred-house"
 import { roomKeys } from "@/lib/room-query"
 import { parseNewSearch } from "@/lib/new-search"
 import { useSignedInUserId } from "@/lib/use-auth-user"
@@ -182,8 +184,9 @@ function HomePage() {
               serverHiddenCodes={hiddenCodes}
               revision={listsRevision}
             />
+            <YourHouses houses={householdRooms(yours)} />
             <YourRoomsList
-              rooms={yours}
+              rooms={yours.filter((room) => room.kind !== "HOUSEHOLD")}
               onChanged={() => setListsRevision((n) => n + 1)}
             />
             <RecentTripsList

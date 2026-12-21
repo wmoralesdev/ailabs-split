@@ -375,7 +375,7 @@
     left: 4.25rem;
   }
 
-  /* "See all" closes the card: its hairline runs edge to edge. */
+  /* "See all" or "Add charge" closes the card: its hairline runs edge to edge. */
   .group-list > .see-all-row::before {
     left: 0;
   }

@@ -123,6 +123,7 @@ export function draftRoom(draft: BillDraft): RoomDto {
       payLocked: false,
       mine: person.id === DRAFT_CREATOR_ID,
       linked: false,
+      accountKey: null,
       invited: Boolean(person.email),
     })),
     expenses: [],

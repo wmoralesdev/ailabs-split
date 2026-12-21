@@ -1,7 +1,5 @@
-import { HouseRowBalance } from "@/components/house/house-row-balance"
 import { RoomListRow, RoomListSection, RoomRowTime } from "@/components/room-list"
 import { formatRecentTripOpened } from "@/lib/recent-trips"
-import { parseRoomKind } from "@/lib/room-kind"
 import type { OwnedRoomDto } from "@/server/rooms"
 
 export function YourRoomsList({
@@ -14,34 +12,24 @@ export function YourRoomsList({
   if (rooms.length === 0) return null
 
   return (
-    <RoomListSection title="Yours" label="Your bills, trips, and houses">
+    <RoomListSection title="Yours" label="Your bills and trips">
       {(editing) =>
-        rooms.map((room) => {
-          const kind = parseRoomKind(room.kind)
-          return (
-            <RoomListRow
-              key={room.code}
-              code={room.code}
-              name={room.name}
-              kind={kind}
-              owned={room.owned}
-              editing={editing}
-              onChanged={onChanged}
-              meta={
-                kind === "HOUSEHOLD" ? (
-                  <HouseRowBalance
-                    balanceCents={room.balanceCents}
-                    currency={room.currency}
-                  />
-                ) : (
-                  <RoomRowTime>
-                    {formatRecentTripOpened(new Date(room.createdAt).getTime())}
-                  </RoomRowTime>
-                )
-              }
-            />
-          )
-        })
+        rooms.map((room) => (
+          <RoomListRow
+            key={room.code}
+            code={room.code}
+            name={room.name}
+            kind={room.kind}
+            owned={room.owned}
+            editing={editing}
+            onChanged={onChanged}
+            meta={
+              <RoomRowTime>
+                {formatRecentTripOpened(new Date(room.createdAt).getTime())}
+              </RoomRowTime>
+            }
+          />
+        ))
       }
     </RoomListSection>
   )

@@ -40,13 +40,14 @@ Rules (from Apple's HIG and Material 3, see the end):
 ```mermaid
 flowchart TB
   subgraph App["App bar: Home · Contacts · You"]
-    home["/ Home<br/>To settle · your rooms · recent<br/>(+ New) floating"]
+    home["/ Home<br/>To settle · your house · yours · recent<br/>(+ New) floating"]
     contacts["/contacts Contacts"]
     you["/account You"]
   end
   home -->|+ New| new["/new<br/>‹ Home"]
   you --> emails["/settings Emails<br/>‹ You"]
   home -->|open a room| roomHome
+  home -->|"Add charge, only one house"| add
 
   subgraph Room["Room bar: Trip/Bill/House · Settle · People"]
     roomHome["Room home<br/>(+ Add) floating on trip and house"]
@@ -62,7 +63,7 @@ flowchart TB
 
 | Tab | Route | What's there |
 |---|---|---|
-| Home | `/` | To settle card, your rooms, recent, "Have a code?". Floating **New**. |
+| Home | `/` | To settle card, your house (pinned; with a single one, **Add charge** if you can add), your bills and trips, recent, "Have a code?". Floating **New**. |
 | Contacts | `/contacts` | Saved people and their emails |
 | You | `/account` | Who you are, Emails, theme |
 

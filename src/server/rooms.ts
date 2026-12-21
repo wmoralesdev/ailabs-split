@@ -19,6 +19,7 @@ import {
   linkPendingSeatsForUser,
   rememberJoiner,
 } from "@/server/invites.server"
+import { accountKey } from "@/server/account-key.server"
 import { notifyNewExpense, notifyPayments } from "@/server/notifications.server"
 import { assertHostDinnerEdit } from "@/lib/dinner-bill"
 import {
@@ -66,15 +67,17 @@ import {
   reorderExpensesSchema,
   updateExpenseSchema,
 } from "@/lib/schemas"
+import type { Prisma } from "@/generated/prisma/client"
 import type { CheckPayloadInput } from "@/lib/schemas"
 import {
   buildHouseState,
   mapRecurringOccurrence,
   mapRecurringTemplate,
+  resolveHouseViewer,
 } from "@/lib/house-actor"
 import { houseNetFromRows } from "@/lib/house-ledger"
 import { isoDateFromUtc } from "@/lib/house-month"
-import type { HouseStateDto } from "@/lib/house-types"
+import type { HouseRole, HouseStateDto } from "@/lib/house-types"
 import { resolvePayDetails } from "@/lib/pay-details"
 import type { PayDetailsDto } from "@/lib/pay-details"
 import { computeFxAdjustmentBps } from "@/lib/settle"
@@ -91,6 +94,8 @@ export type RoomMemberDto = {
   mine: boolean
   /** Tied to some account (signed in, or invited with an email that has one). */
   linked: boolean
+  /** Same value for the same account in every room. Null without an account. */
+  accountKey: string | null
   /** Has an email invite on it. The address itself never leaves the server. */
   invited: boolean
 }
@@ -165,6 +170,10 @@ export type OwnedRoomDto = {
   currency?: string
   /** HOUSEHOLD: viewer's net cents. Omitted when they have no seat. */
   balanceCents?: number
+  /** HOUSEHOLD: everyone but guests. */
+  housemateCount?: number
+  /** HOUSEHOLD: what the viewer may do there. */
+  viewerRole?: HouseRole
   /** The viewer's own seat, when their account has one here. */
   memberId?: string
 }
@@ -579,6 +588,7 @@ async function loadRoomByCode(
       payLocked: Boolean(member.userId && member.userId !== viewerUserId),
       mine: Boolean(viewerUserId && member.userId === viewerUserId),
       linked: Boolean(member.userId),
+      accountKey: member.userId ? accountKey(member.userId) : null,
       invited: member.invites.length > 0,
     })),
     // Include others' personal expenses (redacted) so bank FX calibration can
@@ -1644,33 +1654,40 @@ export const listMyRooms = createServerFn({ method: "GET" })
     await linkPendingSeatsForUser(userId).catch((error: unknown) => {
       console.error("[invites] link pending seats failed", error)
     })
-    const rooms = await prisma.room.findMany({
-      where: {
-        AND: [
-          {
-            OR: [
-              { ownerUserId: userId },
-              // Any room where this person has a seat: trips and bills too,
-              // so they don't depend on this device's recent list.
-              { members: { some: { userId } } },
-            ],
-          },
-          { hides: { none: { userId } } },
-        ],
-      },
-      orderBy: { createdAt: "desc" },
-      take: 40,
-      select: {
-        id: true,
-        code: true,
-        name: true,
-        kind: true,
-        createdAt: true,
-        currency: true,
-        ownerUserId: true,
-        members: { where: { userId }, select: { id: true }, take: 1 },
-      },
-    })
+    const mine: Prisma.RoomWhereInput = {
+      OR: [
+        { ownerUserId: userId },
+        // Any room where this person has a seat: trips and bills too,
+        // so they don't depend on this device's recent list.
+        { members: { some: { userId } } },
+      ],
+      hides: { none: { userId } },
+    }
+    const select = {
+      id: true,
+      code: true,
+      name: true,
+      kind: true,
+      createdAt: true,
+      currency: true,
+      ownerUserId: true,
+      members: { where: { userId }, select: { id: true }, take: 1 },
+    } satisfies Prisma.RoomSelect
+    // Houses are pinned on Home, so newer bills and trips never push them out.
+    const [houses, billsAndTrips] = await Promise.all([
+      prisma.room.findMany({
+        where: { ...mine, kind: "HOUSEHOLD" },
+        orderBy: { createdAt: "desc" },
+        select,
+      }),
+      prisma.room.findMany({
+        where: { ...mine, kind: { not: "HOUSEHOLD" } },
+        orderBy: { createdAt: "desc" },
+        take: 40,
+        select,
+      }),
+    ])
+    const rooms = [...houses, ...billsAndTrips]
     const householdIds = rooms
       .filter((room) => parseRoomKind(room.kind) === "HOUSEHOLD")
       .map((room) => room.id)
@@ -1682,7 +1699,14 @@ export const listMyRooms = createServerFn({ method: "GET" })
             select: {
               id: true,
               members: {
-                select: { id: true, name: true, userId: true },
+                select: {
+                  id: true,
+                  name: true,
+                  userId: true,
+                  isGuest: true,
+                  joinedOn: true,
+                  leftOn: true,
+                },
               },
               expenses: {
                 select: {
@@ -1716,18 +1740,26 @@ export const listMyRooms = createServerFn({ method: "GET" })
       }
       if (kind !== "HOUSEHOLD") return base
       const ledger = ledgerById.get(room.id)
-      const member = ledger?.members.find((row) => row.userId === userId)
-      if (!ledger || !member) {
-        return { ...base, currency: room.currency }
-      }
-      return {
+      const members = ledger?.members ?? []
+      const viewer = resolveHouseViewer({
+        ownerUserId: room.ownerUserId,
+        members,
+        authUserId: userId,
+      })
+      const house = {
         ...base,
         currency: room.currency,
+        housemateCount: members.filter((member) => !member.isGuest).length,
+        viewerRole: viewer.role,
+      }
+      if (!ledger || !viewer.memberId) return house
+      return {
+        ...house,
         balanceCents: houseNetFromRows(
           ledger.members,
           ledger.expenses,
           ledger.settlements,
-          member.id
+          viewer.memberId
         ),
       }
     })
