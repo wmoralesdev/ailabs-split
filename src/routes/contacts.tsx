@@ -10,11 +10,13 @@ import {
 import { toast } from "sonner"
 
 import { AppPage, AppShell } from "@/components/app-shell"
+import { PullToRefresh } from "@/components/pull-to-refresh"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { searchContacts } from "@/lib/contact-search"
 import type { ContactDto } from "@/lib/contact-search"
+import { useOnlineStatus } from "@/lib/online-status"
 import { isEmail, normalizeEmail, parsePersonEntry } from "@/lib/email-address"
 import { contactKeys, useContacts } from "@/lib/use-contacts"
 import { deleteContact, saveContact } from "@/server/contacts"
@@ -28,6 +30,8 @@ export const Route = createFileRoute("/contacts")({
 
 function ContactsPage() {
   const contacts = useContacts()
+  const queryClient = useQueryClient()
+  const online = useOnlineStatus()
   const [query, setQuery] = useState("")
   const [editingId, setEditingId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -48,128 +52,135 @@ function ContactsPage() {
 
   return (
     <AppShell>
-      <AppPage>
-        <h1 className="font-display text-[34px] leading-tight font-bold tracking-tight">
-          Contacts
-        </h1>
-        <p className="mt-1 text-[15px] leading-snug text-muted-foreground">
-          Everyone you add to a bill, trip or house is saved here. Add an email
-          and they get the invite.
-        </p>
+      <PullToRefresh
+        disabled={!online}
+        onRefresh={() =>
+          queryClient.invalidateQueries({ queryKey: contactKeys.all })
+        }
+      >
+        <AppPage>
+          <h1 className="font-display text-[34px] leading-tight font-bold tracking-tight">
+            Contacts
+          </h1>
+          <p className="mt-1 text-[15px] leading-snug text-muted-foreground">
+            Everyone you add to a bill, trip or house is saved here. Add an
+            email and they get the invite.
+          </p>
 
-        <form
-          className="mt-5 flex gap-2"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (suggestion && !adding) setAdding(true)
-          }}
-        >
-          <Label htmlFor="contact-search" className="sr-only">
-            Search contacts
-          </Label>
-          <Input
-            id="contact-search"
-            type="search"
-            placeholder="Search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="flex-1"
-          />
-          <Button
-            type="button"
-            variant="outline"
-            className="shrink-0 border-transparent bg-card px-4 text-primary"
-            onClick={() => {
-              setAdding(true)
-              setEditingId(null)
+          <form
+            className="mt-5 flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (suggestion && !adding) setAdding(true)
             }}
           >
-            Add
-          </Button>
-        </form>
+            <Label htmlFor="contact-search" className="sr-only">
+              Search contacts
+            </Label>
+            <Input
+              id="contact-search"
+              type="search"
+              placeholder="Search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              className="flex-1"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              className="shrink-0 border-transparent bg-card px-4 text-primary"
+              onClick={() => {
+                setAdding(true)
+                setEditingId(null)
+              }}
+            >
+              Add
+            </Button>
+          </form>
 
-        {adding ? (
-          <ContactForm
-            onDone={() => setAdding(false)}
-            onSaved={() => setQuery("")}
-            initial={draftFromQuery(query)}
-          />
-        ) : suggestion ? (
-          <AddSuggestion
-            suggestion={suggestion}
-            onAdded={() => setQuery("")}
-            onEdit={() => {
-              setAdding(true)
-              setEditingId(null)
-            }}
-          />
-        ) : null}
+          {adding ? (
+            <ContactForm
+              onDone={() => setAdding(false)}
+              onSaved={() => setQuery("")}
+              initial={draftFromQuery(query)}
+            />
+          ) : suggestion ? (
+            <AddSuggestion
+              suggestion={suggestion}
+              onAdded={() => setQuery("")}
+              onEdit={() => {
+                setAdding(true)
+                setEditingId(null)
+              }}
+            />
+          ) : null}
 
-        {shown.length === 0 ? (
-          suggestion || adding ? null : (
-            <p className="mt-8 text-center text-[15px] text-muted-foreground">
-              {contacts.length === 0
-                ? "No contacts yet. They show up as you add people."
-                : "No one matches that."}
-            </p>
-          )
-        ) : (
-          <ul className="surface mt-4 flex flex-col px-4">
-            {shown.map((contact) => (
-              <li
-                key={contact.id}
-                className="border-b border-border last:border-b-0"
-              >
-                {editingId === contact.id ? (
-                  <ContactForm
-                    contact={contact}
-                    initial={{ name: contact.name, emails: contact.emails }}
-                    onDone={() => setEditingId(null)}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className="flex min-h-14 w-full items-center gap-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={() => {
-                      setEditingId(contact.id)
-                      setAdding(false)
-                    }}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[16px] font-medium">
-                        {contact.name}
-                      </span>
-                      <span className="flex min-w-0 items-baseline gap-1.5 text-[13px] text-muted-foreground">
-                        <span className="truncate">
-                          {contact.email ?? "No email"}
+          {shown.length === 0 ? (
+            suggestion || adding ? null : (
+              <p className="mt-8 text-center text-[15px] text-muted-foreground">
+                {contacts.length === 0
+                  ? "No contacts yet. They show up as you add people."
+                  : "No one matches that."}
+              </p>
+            )
+          ) : (
+            <ul className="surface mt-4 flex flex-col px-4">
+              {shown.map((contact) => (
+                <li
+                  key={contact.id}
+                  className="border-b border-border last:border-b-0"
+                >
+                  {editingId === contact.id ? (
+                    <ContactForm
+                      contact={contact}
+                      initial={{ name: contact.name, emails: contact.emails }}
+                      onDone={() => setEditingId(null)}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className="flex min-h-14 w-full items-center gap-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => {
+                        setEditingId(contact.id)
+                        setAdding(false)
+                      }}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[16px] font-medium">
+                          {contact.name}
                         </span>
-                        {contact.emails.length > 1 ? (
-                          <span className="shrink-0 tabular-nums">
-                            +{contact.emails.length - 1}
+                        <span className="flex min-w-0 items-baseline gap-1.5 text-[13px] text-muted-foreground">
+                          <span className="truncate">
+                            {contact.email ?? "No email"}
                           </span>
-                        ) : null}
+                          {contact.emails.length > 1 ? (
+                            <span className="shrink-0 tabular-nums">
+                              +{contact.emails.length - 1}
+                            </span>
+                          ) : null}
+                        </span>
                       </span>
-                    </span>
-                    {contact.email ? (
-                      <HugeiconsIcon
-                        icon={Mail01Icon}
-                        size={16}
-                        strokeWidth={2}
-                        className="shrink-0 text-muted-foreground"
-                      />
-                    ) : null}
-                    {contact.timesUsed > 0 ? (
-                      <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">
-                        {contact.timesUsed}×
-                      </span>
-                    ) : null}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </AppPage>
+                      {contact.email ? (
+                        <HugeiconsIcon
+                          icon={Mail01Icon}
+                          size={16}
+                          strokeWidth={2}
+                          className="shrink-0 text-muted-foreground"
+                        />
+                      ) : null}
+                      {contact.timesUsed > 0 ? (
+                        <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">
+                          {contact.timesUsed}×
+                        </span>
+                      ) : null}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </AppPage>
+      </PullToRefresh>
     </AppShell>
   )
 }

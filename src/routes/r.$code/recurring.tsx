@@ -7,7 +7,9 @@ import {
 import { useQuery } from "@tanstack/react-query"
 
 import { HouseRecurring } from "@/components/house/house-recurring"
+import { PullToRefresh } from "@/components/pull-to-refresh"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useOnlineStatus } from "@/lib/online-status"
 import { parseRoomKind } from "@/lib/room-kind"
 import { useRoomIdentity } from "@/lib/room-identity"
 import { roomQueryOptions } from "@/lib/room-query"
@@ -43,7 +45,12 @@ export const Route = createFileRoute("/r/$code/recurring")({
 function HouseRecurringPage() {
   const { code } = roomRoute.useParams()
   const { memberId } = useRoomIdentity()
-  const { data: room, isPending } = useQuery(roomQueryOptions(code, memberId))
+  const online = useOnlineStatus()
+  const {
+    data: room,
+    isPending,
+    refetch,
+  } = useQuery(roomQueryOptions(code, memberId))
 
   if (!room) {
     return isPending ? (
@@ -67,5 +74,9 @@ function HouseRecurringPage() {
     }
   }
 
-  return <HouseRecurring room={room} />
+  return (
+    <PullToRefresh disabled={!online} onRefresh={() => refetch()}>
+      <HouseRecurring room={room} />
+    </PullToRefresh>
+  )
 }

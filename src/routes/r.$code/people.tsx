@@ -3,12 +3,15 @@ import { useQuery } from "@tanstack/react-query"
 
 import { HousePeople } from "@/components/house/house-people"
 import { InvitePanel } from "@/components/invite-panel"
+import { PullToRefresh } from "@/components/pull-to-refresh"
 import { RoomExitControl } from "@/components/room-exit-control"
 import { RoomPeople } from "@/components/room-people"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useOnlineStatus } from "@/lib/online-status"
 import { parseRoomKind } from "@/lib/room-kind"
 import { useRoomIdentity } from "@/lib/room-identity"
 import { roomQueryOptions } from "@/lib/room-query"
+import type { RoomDto } from "@/server/rooms"
 
 const roomRoute = getRouteApi("/r/$code")
 
@@ -41,7 +44,12 @@ export const Route = createFileRoute("/r/$code/people")({
 function PeoplePage() {
   const { code } = roomRoute.useParams()
   const { memberId, switchIdentity } = useRoomIdentity()
-  const { data: room, isPending } = useQuery(roomQueryOptions(code, memberId))
+  const online = useOnlineStatus()
+  const {
+    data: room,
+    isPending,
+    refetch,
+  } = useQuery(roomQueryOptions(code, memberId))
 
   if (!room) {
     return isPending ? (
@@ -53,6 +61,26 @@ function PeoplePage() {
     ) : null
   }
 
+  return (
+    <PullToRefresh disabled={!online} onRefresh={() => refetch()}>
+      <PeopleBody
+        room={room}
+        memberId={memberId}
+        switchIdentity={switchIdentity}
+      />
+    </PullToRefresh>
+  )
+}
+
+function PeopleBody({
+  room,
+  memberId,
+  switchIdentity,
+}: {
+  room: RoomDto
+  memberId: string
+  switchIdentity: () => void
+}) {
   const kind = parseRoomKind(room.kind)
   switch (kind) {
     case "HOUSEHOLD":

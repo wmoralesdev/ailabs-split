@@ -11,6 +11,7 @@ import {
 } from "@/components/bank-fx-calibration-sheet"
 import { HouseSettle } from "@/components/house/house-settle"
 import { PaymentProofButton } from "@/components/payment-proof-dialog"
+import { PullToRefresh } from "@/components/pull-to-refresh"
 import {
   SettleEmptyState,
   TransferCard,
@@ -18,6 +19,7 @@ import {
 } from "@/components/transfer-card"
 import { Button } from "@/components/ui/button"
 import { formatRelativeTime } from "@/lib/format-relative-time"
+import { useOnlineStatus } from "@/lib/online-status"
 import { parseRoomKind } from "@/lib/room-kind"
 import type { RoomKind } from "@/lib/room-kind"
 import { useRoomIdentity } from "@/lib/room-identity"
@@ -73,13 +75,19 @@ export const Route = createFileRoute("/r/$code/settle")({
 function SettlePage() {
   const { code } = roomRoute.useParams()
   const { memberId } = useRoomIdentity()
-  const { data: room } = useQuery(roomQueryOptions(code, memberId))
+  const online = useOnlineStatus()
+  const { data: room, refetch } = useQuery(roomQueryOptions(code, memberId))
 
   if (!room) return null
-  if (parseRoomKind(room.kind) === "HOUSEHOLD") {
-    return <HouseSettle room={room} />
-  }
-  return <RoomSettle room={room} memberId={memberId} />
+  return (
+    <PullToRefresh disabled={!online} onRefresh={() => refetch()}>
+      {parseRoomKind(room.kind) === "HOUSEHOLD" ? (
+        <HouseSettle room={room} />
+      ) : (
+        <RoomSettle room={room} memberId={memberId} />
+      )}
+    </PullToRefresh>
+  )
 }
 
 /** The full ledger of a trip or bill: every transfer left and every payment made. */
@@ -246,7 +254,6 @@ function RoomSettle({ room, memberId }: { room: RoomDto; memberId: string }) {
           </ul>
         </section>
       ) : null}
-
 
       {parseRoomKind(room.kind) === "TRIP" ? (
         <BankFxCalibrationSheet

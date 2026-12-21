@@ -4,7 +4,9 @@ import {
   createFileRoute,
   redirect,
   useNavigate,
+  useRouter,
 } from "@tanstack/react-router"
+import { useQueryClient } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowRight01Icon,
@@ -16,6 +18,7 @@ import { AccountButton } from "@/components/account-avatar"
 import { AppPage, AppShell } from "@/components/app-shell"
 import { OnboardingSplash } from "@/components/onboarding-splash"
 import { PageShell } from "@/components/page-shell"
+import { PullToRefresh } from "@/components/pull-to-refresh"
 import { RecentTripsList } from "@/components/recent-trips-list"
 import { SiteLogo } from "@/components/site-logo"
 import { Fab } from "@/components/fab"
@@ -23,6 +26,8 @@ import { ToSettleCard } from "@/components/to-settle-card"
 import { YourRoomsList } from "@/components/your-rooms-list"
 import { forgetInvite, getPendingInvite } from "@/lib/pending-invite"
 import { listRecentTrips } from "@/lib/recent-trips"
+import { useOnlineStatus } from "@/lib/online-status"
+import { roomKeys } from "@/lib/room-query"
 import { parseNewSearch } from "@/lib/new-search"
 import { useSignedInUserId } from "@/lib/use-auth-user"
 import { isStandaloneDisplay } from "@/lib/pwa-install"
@@ -82,6 +87,9 @@ export const Route = createFileRoute("/")({
 
 function HomePage() {
   const navigate = useNavigate()
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  const online = useOnlineStatus()
   const { yours, hiddenCodes, displayName } = Route.useLoaderData()
   const [listsRevision, setListsRevision] = useState(0)
   const { stay } = Route.useSearch()
@@ -144,39 +152,50 @@ function HomePage() {
 
   const empty = yours.length === 0 && !hasRecent
 
+  async function refreshHome() {
+    await Promise.all([
+      router.invalidate(),
+      queryClient.invalidateQueries({ queryKey: roomKeys.all }),
+      queryClient.invalidateQueries({ queryKey: ["house-row-balances"] }),
+    ])
+    setListsRevision((n) => n + 1)
+  }
+
   return (
     <AppShell
       trailing={<AccountButton />}
       fab={<Fab label="New" link={{ to: "/new", search: {} }} />}
     >
-      <AppPage>
-        <h1
-          data-enter
-          className="animate-rise mt-1 text-[12px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
-        >
-          {displayName ? `Hi, ${displayName}` : "Hi there"} 👋
-        </h1>
+      <PullToRefresh disabled={!online} onRefresh={refreshHome}>
+        <AppPage>
+          <h1
+            data-enter
+            className="animate-rise mt-1 text-[12px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
+          >
+            {displayName ? `Hi, ${displayName}` : "Hi there"} 👋
+          </h1>
 
-        <div className="animate-rise-delay pb-6">
-          {empty ? <EmptyHome /> : null}
-          <ToSettleCard
-            yours={yours}
-            serverHiddenCodes={hiddenCodes}
-            revision={listsRevision}
-          />
-          <YourRoomsList
-            rooms={yours}
-            onChanged={() => setListsRevision((n) => n + 1)}
-          />
-          <RecentTripsList
-            ownedCodes={yours.map((room) => room.code)}
-            yours={yours}
-            serverHiddenCodes={hiddenCodes}
-            onChanged={() => setListsRevision((n) => n + 1)}
-          />
-          <JoinRow />
-        </div>
-      </AppPage>
+          <div className="animate-rise-delay pb-6">
+            {empty ? <EmptyHome /> : null}
+            <ToSettleCard
+              yours={yours}
+              serverHiddenCodes={hiddenCodes}
+              revision={listsRevision}
+            />
+            <YourRoomsList
+              rooms={yours}
+              onChanged={() => setListsRevision((n) => n + 1)}
+            />
+            <RecentTripsList
+              ownedCodes={yours.map((room) => room.code)}
+              yours={yours}
+              serverHiddenCodes={hiddenCodes}
+              onChanged={() => setListsRevision((n) => n + 1)}
+            />
+            <JoinRow />
+          </div>
+        </AppPage>
+      </PullToRefresh>
     </AppShell>
   )
 }
