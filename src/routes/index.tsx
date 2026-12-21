@@ -4,9 +4,8 @@ import {
   createFileRoute,
   redirect,
   useNavigate,
-  useRouter,
 } from "@tanstack/react-router"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowRight01Icon,
@@ -25,8 +24,17 @@ import { Fab } from "@/components/fab"
 import { ToSettleCard } from "@/components/to-settle-card"
 import { YourRoomsList } from "@/components/your-rooms-list"
 import { forgetInvite, getPendingInvite } from "@/lib/pending-invite"
-import { listRecentTrips } from "@/lib/recent-trips"
+import { useHiddenRoomCodes } from "@/lib/hidden-rooms"
+import { useRecentTrips } from "@/lib/recent-trips"
 import { useOnlineStatus } from "@/lib/online-status"
+import { homeKeys } from "@/lib/home-keys"
+import {
+  displayNameQueryOptions,
+  ensureHomeListQueries,
+  linkMySeatsOnce,
+  myRoomsQueryOptions,
+  settleLinesQueryOptions,
+} from "@/lib/home-query"
 import { roomKeys } from "@/lib/room-query"
 import { parseNewSearch } from "@/lib/new-search"
 import { useSignedInUserId } from "@/lib/use-auth-user"
@@ -35,9 +43,7 @@ import {
   resolveMostRecentTripCode,
   getMostRecentTripCode,
 } from "@/lib/resume-trip"
-import { fetchSignedInDisplayName } from "@/server/auth"
-import { getRoomByCode, listHiddenRoomCodes, listMyRooms } from "@/server/rooms"
-import type { OwnedRoomDto } from "@/server/rooms"
+import { getRoomByCode } from "@/server/rooms"
 
 /** Pending invite room, if it still exists; a dead one is forgotten. */
 async function resolveInviteCode(code: string): Promise<string | null> {
@@ -62,22 +68,10 @@ export const Route = createFileRoute("/")({
       throw redirect({ to: "/new", search: forNew, replace: true })
     }
   },
-  loader: async ({
-    context,
-  }): Promise<{
-    yours: OwnedRoomDto[]
-    hiddenCodes: string[]
-    displayName: string
-  }> => {
-    if (!context.userId) {
-      return { yours: [], hiddenCodes: [], displayName: "" }
-    }
-    const [yours, hiddenCodes, displayName] = await Promise.all([
-      listMyRooms(),
-      listHiddenRoomCodes(),
-      fetchSignedInDisplayName(),
-    ])
-    return { yours, hiddenCodes, displayName }
+  loader: async ({ context }) => {
+    if (!context.userId) return
+    await ensureHomeListQueries(context.queryClient)
+    void context.queryClient.prefetchQuery(settleLinesQueryOptions)
   },
   validateSearch: (search: Record<string, unknown>): HomeSearch => ({
     stay: search.stay === "1" || search.stay === true || search.stay === "true",
@@ -87,14 +81,22 @@ export const Route = createFileRoute("/")({
 
 function HomePage() {
   const navigate = useNavigate()
-  const router = useRouter()
   const queryClient = useQueryClient()
   const online = useOnlineStatus()
-  const { yours, hiddenCodes, displayName } = Route.useLoaderData()
-  const [listsRevision, setListsRevision] = useState(0)
   const { stay } = Route.useSearch()
   const userId = useSignedInUserId()
-  const [hasRecent, setHasRecent] = useState(true)
+  const recentTrips = useRecentTrips()
+  const hiddenCodes = useHiddenRoomCodes()
+  const roomsQuery = useQuery({
+    ...myRoomsQueryOptions,
+    enabled: Boolean(userId),
+  })
+  const displayNameQuery = useQuery({
+    ...displayNameQueryOptions,
+    enabled: Boolean(userId),
+  })
+  const yours = roomsQuery.data ?? []
+  const displayName = displayNameQuery.data ?? ""
   const [resuming, setResuming] = useState(() => {
     if (typeof window === "undefined") return false
     if (stay) return false
@@ -103,8 +105,9 @@ function HomePage() {
   })
 
   useEffect(() => {
-    setHasRecent(listRecentTrips().length > 0)
-  }, [listsRevision])
+    if (!userId) return
+    linkMySeatsOnce(queryClient, userId)
+  }, [queryClient, userId])
 
   useEffect(() => {
     if (stay) return
@@ -150,15 +153,21 @@ function HomePage() {
 
   if (!userId) return <OnboardingSplash />
 
-  const empty = yours.length === 0 && !hasRecent
+  const hidden = new Set(hiddenCodes.map((code) => code.toUpperCase()))
+  const visibleYours = yours.filter(
+    (room) => !hidden.has(room.code.toUpperCase())
+  )
+  const empty = visibleYours.length === 0 && recentTrips.length === 0
 
   async function refreshHome() {
     await Promise.all([
-      router.invalidate(),
+      queryClient.invalidateQueries({ queryKey: homeKeys.rooms }),
+      queryClient.invalidateQueries({ queryKey: homeKeys.settleLines }),
+      queryClient.invalidateQueries({ queryKey: homeKeys.hiddenCodes }),
+      queryClient.invalidateQueries({ queryKey: homeKeys.displayName }),
+      queryClient.invalidateQueries({ queryKey: homeKeys.houseBalances }),
       queryClient.invalidateQueries({ queryKey: roomKeys.all }),
-      queryClient.invalidateQueries({ queryKey: ["house-row-balances"] }),
     ])
-    setListsRevision((n) => n + 1)
   }
 
   return (
@@ -177,20 +186,11 @@ function HomePage() {
 
           <div className="animate-rise-delay pb-6">
             {empty ? <EmptyHome /> : null}
-            <ToSettleCard
-              yours={yours}
-              serverHiddenCodes={hiddenCodes}
-              revision={listsRevision}
-            />
-            <YourRoomsList
-              rooms={yours}
-              onChanged={() => setListsRevision((n) => n + 1)}
-            />
+            <ToSettleCard yours={yours} />
+            <YourRoomsList rooms={yours} />
             <RecentTripsList
               ownedCodes={yours.map((room) => room.code)}
               yours={yours}
-              serverHiddenCodes={hiddenCodes}
-              onChanged={() => setListsRevision((n) => n + 1)}
             />
             <JoinRow />
           </div>

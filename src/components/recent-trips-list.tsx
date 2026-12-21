@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useMemo } from "react"
 import { useQuery } from "@tanstack/react-query"
 
 import { HouseRowBalance } from "@/components/house/house-row-balance"
@@ -7,57 +7,59 @@ import {
   RoomListSection,
   RoomRowTime,
 } from "@/components/room-list"
-import { mergeHiddenRoomCodes } from "@/lib/hidden-rooms"
-import { formatRecentTripOpened, listRecentTrips } from "@/lib/recent-trips"
+import {
+  hiddenCodesQueryOptions,
+  houseBalancesQueryOptions,
+} from "@/lib/home-query"
+import { useHiddenRoomCodes } from "@/lib/hidden-rooms"
+import { formatRecentTripOpened, useRecentTrips } from "@/lib/recent-trips"
 import { parseRoomKind } from "@/lib/room-kind"
-import { getHouseRowBalances } from "@/server/houses"
+import { useSignedInUserId } from "@/lib/use-auth-user"
 import type { HouseRowBalanceDto } from "@/server/houses"
 import type { OwnedRoomDto } from "@/server/rooms"
 
 export function RecentTripsList({
   ownedCodes,
   yours = [],
-  serverHiddenCodes,
   onChanged,
 }: {
   ownedCodes: readonly string[]
   yours?: readonly OwnedRoomDto[]
-  serverHiddenCodes: readonly string[]
   onChanged?: () => void
 }) {
-  const [trips, setTrips] = useState<ReturnType<typeof listRecentTrips>>([])
+  const userId = useSignedInUserId()
+  const trips = useRecentTrips()
+  const deviceHidden = useHiddenRoomCodes()
   const owned = useMemo(() => new Set(ownedCodes), [ownedCodes])
-  const ownedKey = ownedCodes.join(",")
-  const hiddenKey = serverHiddenCodes.join(",")
   const yoursByCode = useMemo(() => {
     const map = new Map<string, OwnedRoomDto>()
     for (const room of yours) map.set(room.code, room)
     return map
   }, [yours])
 
-  const refresh = useCallback(() => {
-    setTrips(
-      listRecentTrips().filter(
-        (trip) =>
-          parseRoomKind(trip.kind ?? "TRIP") !== "HOUSEHOLD" ||
-          !yoursByCode.has(trip.code)
+  const hiddenQuery = useQuery({
+    ...hiddenCodesQueryOptions,
+    enabled: Boolean(userId),
+  })
+
+  const visibleTrips = useMemo(() => {
+    const hidden = new Set(
+      [...deviceHidden, ...(hiddenQuery.data ?? [])].map((code) =>
+        code.toUpperCase()
       )
     )
-  }, [yoursByCode])
-
-  const refreshAndNotify = useCallback(() => {
-    refresh()
-    onChanged?.()
-  }, [onChanged, refresh])
-
-  useEffect(() => {
-    mergeHiddenRoomCodes([...serverHiddenCodes])
-    refresh()
-  }, [hiddenKey, ownedKey, refresh, serverHiddenCodes])
+    return trips.filter((trip) => {
+      if (hidden.has(trip.code.toUpperCase())) return false
+      if (parseRoomKind(trip.kind ?? "TRIP") === "HOUSEHOLD") {
+        return !yoursByCode.has(trip.code)
+      }
+      return true
+    })
+  }, [deviceHidden, hiddenQuery.data, trips, yoursByCode])
 
   const fetchItems = useMemo(() => {
     const items: Array<{ code: string; memberId: string }> = []
-    for (const trip of trips) {
+    for (const trip of visibleTrips) {
       if (parseRoomKind(trip.kind ?? "TRIP") !== "HOUSEHOLD") continue
       const ownedRoom = yoursByCode.get(trip.code)
       if (ownedRoom && ownedRoom.balanceCents !== undefined) continue
@@ -66,13 +68,9 @@ export function RecentTripsList({
       items.push({ code: trip.code, memberId })
     }
     return items
-  }, [trips, yoursByCode])
+  }, [visibleTrips, yoursByCode])
 
-  const balancesQuery = useQuery({
-    queryKey: ["house-row-balances", fetchItems],
-    queryFn: () => getHouseRowBalances({ data: { items: fetchItems } }),
-    enabled: fetchItems.length > 0,
-  })
+  const balancesQuery = useQuery(houseBalancesQueryOptions(fetchItems))
 
   const fetchedByCode = useMemo(() => {
     const map = new Map<string, HouseRowBalanceDto>()
@@ -82,12 +80,12 @@ export function RecentTripsList({
     return map
   }, [balancesQuery.data])
 
-  if (trips.length === 0) return null
+  if (visibleTrips.length === 0) return null
 
   return (
     <RoomListSection title="Recent" label="Recent bills, trips, and houses">
       {(editing) =>
-        trips.map((trip, index) => {
+        visibleTrips.map((trip, index) => {
           const kind = parseRoomKind(trip.kind ?? "TRIP")
           const ownedRoom = yoursByCode.get(trip.code)
           const fetched = fetchedByCode.get(trip.code)
@@ -100,7 +98,7 @@ export function RecentTripsList({
               owned={ownedRoom?.owned ?? owned.has(trip.code)}
               eyebrow={index === 0 ? "Continue" : undefined}
               editing={editing}
-              onChanged={refreshAndNotify}
+              onChanged={onChanged}
               meta={
                 kind === "HOUSEHOLD" ? (
                   <HouseRowBalance

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { toast } from "sonner"
@@ -40,12 +40,17 @@ import { useEmailInvites } from "@/lib/use-contacts"
 import { formatFxRate } from "@/lib/format-fx-rate"
 import {
   getLastCurrency,
-  getLastKind,
   rememberCurrency,
   mergeNames,
   rememberKind,
+  useLastKind,
 } from "@/lib/landing-prefs"
 import type { LandingKind } from "@/lib/landing-prefs"
+import {
+  displayNameQueryOptions,
+  markHomeListsStale,
+  myRoomsQueryOptions,
+} from "@/lib/home-query"
 import { openAuthModal } from "@/lib/auth-modal"
 import { householdRooms } from "@/lib/preferred-house"
 import { parseRoomKind, roomKindNoun } from "@/lib/room-kind"
@@ -54,28 +59,29 @@ import { markInstallEligible } from "@/lib/pwa-install"
 import { CURRENCY_OPTIONS } from "@/lib/room-code"
 import { parseNewSearch } from "@/lib/new-search"
 import { cn } from "@/lib/utils"
-import { fetchSignedInDisplayName } from "@/server/auth"
 import { fetchFxRates } from "@/server/fx"
 import {
   claimMemberById,
   createRoom,
   getRoomByCode,
   joinRoom,
-  listMyRooms,
 } from "@/server/rooms"
 import type { OwnedRoomDto, RoomDto } from "@/server/rooms"
 
 /** Start a bill, trip or house, or join one with a code. */
 export const Route = createFileRoute("/new")({
-  loader: async ({
-    context,
-  }): Promise<{ yours: OwnedRoomDto[]; displayName: string }> => {
-    if (!context.userId) return { yours: [], displayName: "" }
-    const [yours, displayName] = await Promise.all([
-      listMyRooms(),
-      fetchSignedInDisplayName(),
+  loader: async ({ context }) => {
+    if (!context.userId) return
+    await Promise.all([
+      context.queryClient.ensureQueryData({
+        ...myRoomsQueryOptions,
+        revalidateIfStale: true,
+      }),
+      context.queryClient.ensureQueryData({
+        ...displayNameQueryOptions,
+        revalidateIfStale: true,
+      }),
     ])
-    return { yours, displayName }
   },
   validateSearch: parseNewSearch,
   component: NewPage,
@@ -98,9 +104,17 @@ type JoinCodeValues = z.infer<typeof joinCodeSchema>
 
 function NewPage() {
   const navigate = useNavigate()
-  const { yours, displayName } = Route.useLoaderData()
   const { tab, code: joinCode, kind: kindSearch } = Route.useSearch()
   const userId = useSignedInUserId()
+  const lastKind = useLastKind()
+  const { data: yours = [] } = useQuery({
+    ...myRoomsQueryOptions,
+    enabled: Boolean(userId),
+  })
+  const { data: displayName = "" } = useQuery({
+    ...displayNameQueryOptions,
+    enabled: Boolean(userId),
+  })
   const [mode, setMode] = useState<"create" | "join">(
     tab === "join" || joinCode ? "join" : "create"
   )
@@ -111,9 +125,8 @@ function NewPage() {
       rememberKind("HOUSEHOLD")
       return
     }
-    const last = getLastKind()
-    if (last) setKind(last)
-  }, [kindSearch])
+    if (lastKind) setKind(lastKind)
+  }, [kindSearch, lastKind])
   useEffect(() => {
     if (tab === "join" || joinCode) setMode("join")
   }, [tab, joinCode])
@@ -361,6 +374,7 @@ function CreateFormFields({
   const [fxDate, setFxDate] = useState<string | null>(null)
   const [fxLoading, setFxLoading] = useState(false)
 
+  const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: (data: {
       name: string
@@ -371,6 +385,7 @@ function CreateFormFields({
       invites: PersonInvite[]
     }) => createRoom({ data }),
     onSuccess: async (room) => {
+      markHomeListsStale(queryClient)
       markInstallEligible()
       toast.success("Trip created")
       await navigate({
@@ -663,6 +678,7 @@ function JoinForm({
   navigate: ReturnType<typeof useNavigate>
   initialCode?: string
 }) {
+  const queryClient = useQueryClient()
   const [room, setRoom] = useState<RoomDto | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -722,6 +738,7 @@ function JoinForm({
       await claimMemberById({
         data: { code: room.code, memberId },
       })
+      markHomeListsStale(queryClient)
       markInstallEligible()
       toast.success(`Joined ${room.name}`)
       await navigate({ to: "/r/$code", params: { code: room.code } })
@@ -738,6 +755,7 @@ function JoinForm({
     setPending(true)
     try {
       const result = await joinRoom({ data: { code: room.code } })
+      markHomeListsStale(queryClient)
       markInstallEligible()
       toast.success(`Joined ${result.room.name}`)
       await navigate({ to: "/r/$code", params: { code: result.room.code } })

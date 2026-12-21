@@ -5,7 +5,7 @@ import type { useNavigate } from "@tanstack/react-router"
 import { ChipRow } from "@/components/chip-row"
 import { CreateHouseForm } from "@/components/house/create-house-form"
 import { pickPreferredHouse } from "@/lib/preferred-house"
-import { listRecentTrips } from "@/lib/recent-trips"
+import { useRecentTrips } from "@/lib/recent-trips"
 import type { OwnedRoomDto } from "@/server/rooms"
 
 export function HouseLanding({
@@ -17,16 +17,17 @@ export function HouseLanding({
   displayName: string
   houses: OwnedRoomDto[]
 }) {
+  const recentTrips = useRecentTrips()
   const [creating, setCreating] = useState(false)
   const [code, setCode] = useState(houses.at(0)?.code ?? "")
 
   useEffect(() => {
     const preferred = pickPreferredHouse(
       houses,
-      listRecentTrips().map((trip) => trip.code)
+      recentTrips.map((trip) => trip.code)
     )
     if (preferred) setCode(preferred.code)
-  }, [houses])
+  }, [houses, recentTrips])
 
   const house = houses.find((row) => row.code === code) ?? houses.at(0)
 
