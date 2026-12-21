@@ -2,6 +2,7 @@ import { dinnerBill } from "@/lib/dinner-bill"
 import { parseRoomKind } from "@/lib/room-kind"
 import {
   computeNetsWithSettlements,
+  convertToBase,
   formatMoney,
   simplifyTransfers,
 } from "@/lib/settle"
@@ -11,6 +12,7 @@ import type { RoomDto } from "@/server/rooms"
 export type DinnerSettleLine = {
   code: string
   name: string
+  kind: "DINNER" | "TRIP"
   currency: string
   memberId: string
   oweCents: number
@@ -87,7 +89,7 @@ export function readHiddenDinnerCodes(extra: readonly string[] = []): string[] {
   }
 }
 
-/** Recent dinners plus Yours, minus trips, drafts later, and hidden rooms. */
+/** Recent bills and trips plus Yours, minus houses and hidden rooms. */
 export function candidateDinnerCodes(input: {
   recent: ReadonlyArray<{ code: string; kind?: string }>
   yours: ReadonlyArray<{ code: string; kind: string }>
@@ -97,7 +99,8 @@ export function candidateDinnerCodes(input: {
   const out: string[] = []
   const seen = new Set<string>()
   for (const row of [...input.recent, ...input.yours]) {
-    if (parseRoomKind(row.kind ?? "") !== "DINNER") continue
+    const kind = parseRoomKind(row.kind ?? "")
+    if (kind !== "DINNER" && kind !== "TRIP") continue
     const code = normalizeCode(row.code)
     if (!code || seen.has(code) || hidden.has(code)) continue
     seen.add(code)
@@ -129,16 +132,62 @@ export function dinnerTransfers(
   return simplifyTransfers(nets)
 }
 
+/** Minimum transfers left in a trip or bill, in the room's base currency. */
+export function roomTransfers(
+  room: Pick<
+    RoomDto,
+    | "members"
+    | "expenses"
+    | "settlements"
+    | "currency"
+    | "fxRates"
+    | "fxAdjustmentBps"
+  >
+): Transfer[] {
+  const toBase = (cents: number, currency: string) =>
+    convertToBase(
+      cents,
+      currency,
+      room.currency,
+      room.fxRates,
+      room.fxAdjustmentBps
+    )
+  const nets = computeNetsWithSettlements(
+    room.members,
+    room.expenses
+      .filter((expense) => !expense.isPersonal)
+      .map((expense) => ({
+        paidById: expense.paidById,
+        shares: expense.shares.map((share) => ({
+          memberId: share.memberId,
+          amountCents: toBase(share.amountCents, expense.currency),
+        })),
+      })),
+    room.settlements.map((settlement) => ({
+      fromMemberId: settlement.fromMemberId,
+      toMemberId: settlement.toMemberId,
+      amountCents: toBase(settlement.amountCents, settlement.currency),
+    }))
+  )
+  return simplifyTransfers(nets)
+}
+
+/** What this seat still owes or gets back in a bill or trip, if anything. */
 export function dinnerSettleLine(
   room: RoomDto,
   memberId: string
 ): DinnerSettleLine | null {
-  if (parseRoomKind(room.kind) !== "DINNER") return null
+  const kind = parseRoomKind(room.kind)
+  if (kind !== "DINNER" && kind !== "TRIP") return null
   if (!room.members.some((member) => member.id === memberId)) return null
-  const bill = dinnerBill(room.checks)
-  if (!bill || bill.status !== "CONFIRMED") return null
+  if (kind === "DINNER") {
+    // A bill counts once its ticket is confirmed.
+    const bill = dinnerBill(room.checks)
+    if (!bill || bill.status !== "CONFIRMED") return null
+  }
 
-  const mine = dinnerTransfers(room).filter(
+  const transfers = kind === "TRIP" ? roomTransfers(room) : dinnerTransfers(room)
+  const mine = transfers.filter(
     (transfer) => transfer.fromId === memberId || transfer.toId === memberId
   )
   const outgoing = mine.filter((transfer) => transfer.fromId === memberId)
@@ -156,6 +205,7 @@ export function dinnerSettleLine(
   return {
     code: room.code,
     name: room.name,
+    kind,
     currency: room.currency,
     memberId,
     oweCents,
@@ -224,9 +274,14 @@ export function formatSettleHeadlines(card: SettleAllCard): string[] {
   return headlines
 }
 
-/** Sheet subtitle: the sections below name who pays whom. */
+/** Sheet subtitle: "2 bills · 1 trip". The sections below name who pays whom. */
 export function formatSettleDetail(card: SettleAllCard): string {
-  return `${card.dinnerCount} ${card.dinnerCount === 1 ? "bill" : "bills"}`
+  const bills = card.lines.filter((line) => line.kind === "DINNER").length
+  const trips = card.lines.length - bills
+  const parts: string[] = []
+  if (bills > 0) parts.push(`${bills} ${bills === 1 ? "bill" : "bills"}`)
+  if (trips > 0) parts.push(`${trips} ${trips === 1 ? "trip" : "trips"}`)
+  return parts.join(" · ")
 }
 
 export function formatLineAmount(line: DinnerSettleLine): string {
@@ -273,7 +328,7 @@ export function formatPayAllSummary(card: SettleAllCard): {
   const sentence =
     card.payeeNames.length > 0
       ? `You pay ${joinPersonNames(card.payeeNames)}`
-      : `${card.dinnerCount} bills`
+      : formatSettleDetail(card)
   const showCode = card.buckets.length > 1
   const amounts = card.buckets
     .filter((bucket) => bucket.oweCents > 0)

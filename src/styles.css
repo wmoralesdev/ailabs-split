@@ -375,6 +375,11 @@
     left: 4.25rem;
   }
 
+  /* "See all" closes the card: its hairline runs edge to edge. */
+  .group-list > .see-all-row::before {
+    left: 0;
+  }
+
   /* Navigable row hit: fill on press, no nested radius. */
   .group-row-hit {
     @apply flex min-h-14 items-center gap-3 px-4 py-2.5 text-[15px] transition-colors outline-none select-none;

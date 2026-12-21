@@ -29,7 +29,6 @@ import {
   formatGroupAmount,
   formatSettleDetail,
   incomingGroups,
-  joinPersonNames,
   outgoingSettleItems,
   readHiddenDinnerCodes,
 } from "@/lib/dinner-settle-all"
@@ -211,32 +210,39 @@ export function ToSettleCard({
     .map((bucket) =>
       amountWithCode(bucket.owedCents, bucket.currency, showCode)
     )
-  const sides = [
-    ...(owe.length > 0
-      ? [
-          {
-            label: "You owe",
-            amounts: owe,
-            people:
-              card.payeeNames.length > 0
-                ? `To ${joinPersonNames(card.payeeNames)}`
-                : null,
-          },
-        ]
-      : []),
+  const nets = card.buckets
+    .map((bucket) => ({
+      currency: bucket.currency,
+      cents: bucket.owedCents - bucket.oweCents,
+    }))
+    .filter((net) => net.cents !== 0)
+  const singleNet = nets.length === 1 ? nets[0] : undefined
+  const netLabel =
+    nets.length === 0
+      ? "Overall, you're even"
+      : singleNet
+        ? singleNet.cents > 0
+          ? "Overall, you get back"
+          : "Overall, you owe"
+        : "Overall"
+  const netAmounts =
+    nets.length === 0
+      ? [amountWithCode(0, card.buckets[0]?.currency ?? "USD", false)]
+      : nets.map((net) => {
+          const amount = amountWithCode(
+            Math.abs(net.cents),
+            net.currency,
+            showCode
+          )
+          if (singleNet) return amount
+          return `${net.cents > 0 ? "+" : "−"}${amount}`
+        })
+  const breakdown = [
     ...(owed.length > 0
-      ? [
-          {
-            label: "You get back",
-            amounts: owed,
-            people:
-              card.payerNames.length > 0
-                ? card.payerNames.length > 3
-                  ? `From ${card.payerNames.length} people`
-                  : `From ${joinPersonNames(card.payerNames)}`
-                : null,
-          },
-        ]
+      ? [{ label: "Owed to you", amount: owed.join(" · "), tone: "in" }]
+      : []),
+    ...(owe.length > 0
+      ? [{ label: "You owe", amount: owe.join(" · "), tone: "out" }]
       : []),
   ]
 
@@ -257,46 +263,39 @@ export function ToSettleCard({
         data-testid="to-settle-card"
         aria-haspopup="dialog"
         onClick={() => setListOpen(true)}
-        className="mt-8 w-full overflow-hidden rounded-3xl bg-card text-left transition-[transform,background-color] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring motion-safe:hover:-translate-y-px motion-safe:active:translate-y-px"
+        className="mt-4 w-full rounded-[20px] bg-primary py-3 pr-3 pl-4 text-left text-primary-foreground transition-[transform,filter] duration-200 outline-none hover:brightness-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-safe:hover:-translate-y-px motion-safe:active:translate-y-px"
       >
-        <span className="flex items-center justify-between gap-3 px-4 pt-4">
-          <span className="text-[13px] font-medium text-muted-foreground">
-            To settle · {card.dinnerCount}{" "}
-            {card.dinnerCount === 1 ? "bill" : "bills"}
-          </span>
-          <span className="inline-flex items-center gap-0.5 text-[13px] font-medium text-primary">
-            See all
-            <HugeiconsIcon icon={ArrowRight01Icon} size={14} strokeWidth={2} />
-          </span>
-        </span>
-        <span
-          className={
-            sides.length > 1
-              ? "grid grid-cols-2 divide-x divide-border/70"
-              : "grid grid-cols-1"
-          }
-        >
-          {sides.map((side) => (
-            <span key={side.label} className="min-w-0 px-4 pt-2 pb-4">
-              <span className="block text-[13px] text-muted-foreground">
-                {side.label}
-              </span>
-              {side.amounts.map((amount) => (
-                <span
-                  key={amount}
-                  className="mt-0.5 block truncate font-display text-[28px] leading-tight font-bold tracking-tight tabular-nums"
-                >
-                  {amount}
-                </span>
-              ))}
-              {side.people ? (
-                <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                  {side.people}
-                </span>
-              ) : null}
+        <span className="flex items-center gap-3">
+          <span className="min-w-0 flex-1">
+            <span className="block text-[12px] opacity-80">{netLabel}</span>
+            <span className="block truncate font-display text-[26px] leading-tight font-extrabold tracking-tight tabular-nums">
+              {netAmounts.join(" · ")}
             </span>
-          ))}
+          </span>
+          <span className="shrink-0 rounded-full bg-primary-foreground px-3.5 py-2 text-[13.5px] font-semibold text-primary">
+            Settle up
+          </span>
         </span>
+        {breakdown.length > 0 ? (
+          <span className="mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 border-t border-primary-foreground/20 pt-2 text-[12.5px]">
+            {breakdown.map((side) => (
+              <span key={side.label} className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden
+                  className={
+                    side.tone === "in"
+                      ? "size-1.5 rounded-full bg-[#7ee2a0]"
+                      : "size-1.5 rounded-full bg-[#ffb38a]"
+                  }
+                />
+                <span className="opacity-85">{side.label}</span>
+                <span className="font-semibold tabular-nums">
+                  {side.amount}
+                </span>
+              </span>
+            ))}
+          </span>
+        ) : null}
       </button>
 
       <Sheet open={listOpen} onOpenChange={setListOpen}>

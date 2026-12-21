@@ -6,15 +6,13 @@ import { PaymentProofDialog } from "@/components/payment-proof-dialog"
 import { PaymentProofSheet } from "@/components/payment-proof-sheet"
 import { PayProfileSheet } from "@/components/pay-profile-sheet"
 import { transferKey } from "@/components/transfer-card"
+import { roomTransfers } from "@/lib/dinner-settle-all"
 import { copyText } from "@/lib/invite-link"
 import { roomKeys } from "@/lib/room-query"
 import {
   buildTripSummary,
-  computeNetsWithSettlements,
-  convertToBase,
   formatMoney,
   formatTransferSentence,
-  simplifyTransfers,
 } from "@/lib/settle"
 import type { Transfer } from "@/lib/settle"
 import type {
@@ -26,36 +24,7 @@ import type { RoomDto, SettlementDto } from "@/server/rooms"
 
 /** Minimum transfers left in a trip or bill, in the room's base currency. */
 export function computeRoomTransfers(room: RoomDto): Transfer[] {
-  const nets = computeNetsWithSettlements(
-    room.members,
-    room.expenses
-      .filter((expense) => !expense.isPersonal)
-      .map((expense) => ({
-        paidById: expense.paidById,
-        shares: expense.shares.map((share) => ({
-          memberId: share.memberId,
-          amountCents: convertToBase(
-            share.amountCents,
-            expense.currency,
-            room.currency,
-            room.fxRates,
-            room.fxAdjustmentBps
-          ),
-        })),
-      })),
-    room.settlements.map((settlement) => ({
-      fromMemberId: settlement.fromMemberId,
-      toMemberId: settlement.toMemberId,
-      amountCents: convertToBase(
-        settlement.amountCents,
-        settlement.currency,
-        room.currency,
-        room.fxRates,
-        room.fxAdjustmentBps
-      ),
-    }))
-  )
-  return simplifyTransfers(nets)
+  return roomTransfers(room)
 }
 
 /** Share text through the OS sheet, or copy it when there is none. */

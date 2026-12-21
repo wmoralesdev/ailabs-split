@@ -19,9 +19,13 @@ const KIND_ICON = {
   HOUSEHOLD: Home01Icon,
 } as const
 
+/** Rows shown before "See all", so home stays short as rooms pile up. */
+const COLLAPSED_ROWS = 3
+
 /**
  * A landing list of rooms. Rows open the room; delete or hide stays out of
- * the way behind "Edit", so the list reads as places to go back to.
+ * the way behind "Edit", so the list reads as places to go back to. Only the
+ * first few rows show until "See all".
  */
 export function RoomListSection({
   title,
@@ -30,9 +34,14 @@ export function RoomListSection({
 }: {
   title: string
   label: string
-  children: (editing: boolean) => ReactNode
+  children: (editing: boolean) => ReactNode[]
 }) {
   const [editing, setEditing] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const rows = children(editing)
+  const collapsible = rows.length > COLLAPSED_ROWS
+  const visible =
+    collapsible && !expanded ? rows.slice(0, COLLAPSED_ROWS) : rows
   return (
     <section className="animate-rise-delay mt-8" aria-label={label}>
       <div className="flex items-center justify-between gap-3 px-1">
@@ -48,7 +57,30 @@ export function RoomListSection({
           {editing ? "Done" : "Edit"}
         </button>
       </div>
-      <ul className="group-list group-list-inset mt-1">{children(editing)}</ul>
+      <ul className="group-list group-list-inset mt-1">
+        {visible}
+        {collapsible ? (
+          <li className="see-all-row">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              className="group-row-hit min-h-12 w-full justify-center text-[14px] font-medium text-primary"
+              onClick={() => setExpanded((on) => !on)}
+            >
+              {expanded ? (
+                "Show less"
+              ) : (
+                <>
+                  See all
+                  <span className="-ml-1.5 font-normal text-muted-foreground">
+                    · {rows.length}
+                  </span>
+                </>
+              )}
+            </button>
+          </li>
+        ) : null}
+      </ul>
     </section>
   )
 }
