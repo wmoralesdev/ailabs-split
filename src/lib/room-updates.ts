@@ -17,8 +17,11 @@ export async function applyRoom(
   room: RoomDto
 ): Promise<void> {
   const queryKey = roomKeys.room(room.code)
+  // A refetch in flight may belong to a later write than this response.
+  const refetching = queryClient.isFetching({ queryKey }) > 0
   await queryClient.cancelQueries({ queryKey })
   queryClient.setQueryData(queryKey, room)
+  if (refetching) void queryClient.invalidateQueries({ queryKey })
   staleHomeLists(queryClient)
 }
 
@@ -31,9 +34,27 @@ export async function refreshRoom(
   await queryClient.invalidateQueries({ queryKey: roomKeys.room(code) })
 }
 
+/** Take a deleted or hidden room off the Home lists before they refetch. */
+export async function dropFromHomeLists(
+  queryClient: QueryClient,
+  code: string
+): Promise<void> {
+  const normalized = code.toUpperCase()
+  await Promise.all(
+    [homeKeys.rooms, homeKeys.settleLines].map(async (queryKey) => {
+      await queryClient.cancelQueries({ queryKey })
+      queryClient.setQueryData<Array<{ code: string }>>(queryKey, (rows) =>
+        rows?.filter((row) => row.code.toUpperCase() !== normalized)
+      )
+    })
+  )
+  staleHomeLists(queryClient)
+  void queryClient.invalidateQueries({ queryKey: homeKeys.hiddenCodes })
+}
+
 /**
- * Drop a deleted, left, or hidden room so cache cannot bring it back, and a
- * still-mounted observer cannot refetch it while navigating away.
+ * Null out a deleted room so the cache cannot bring it back. Call it after
+ * leaving the room's screen, which reads null as "Trip not found".
  */
 export async function forgetRoom(
   queryClient: QueryClient,
@@ -42,5 +63,4 @@ export async function forgetRoom(
   const queryKey = roomKeys.room(code)
   await queryClient.cancelQueries({ queryKey })
   queryClient.setQueryData(queryKey, null)
-  staleHomeLists(queryClient)
 }

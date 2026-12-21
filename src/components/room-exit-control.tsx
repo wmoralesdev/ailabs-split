@@ -18,7 +18,7 @@ import {
 import { hideRoomLocal } from "@/lib/hidden-rooms"
 import { forgetInvite } from "@/lib/pending-invite"
 import { forgetRecentTrip } from "@/lib/recent-trips"
-import { forgetRoom } from "@/lib/room-updates"
+import { dropFromHomeLists, forgetRoom } from "@/lib/room-updates"
 import { useSignedInUserId } from "@/lib/use-auth-user"
 import { cn } from "@/lib/utils"
 import { parseRoomKind, roomKindNoun } from "@/lib/room-kind"
@@ -97,7 +97,7 @@ export function RoomExitControl({
     },
     onSuccess: async () => {
       toast.success("Hidden from your list")
-      await forgetRoom(queryClient, code)
+      await dropFromHomeLists(queryClient, code)
       await leaveHome()
     },
     onError: (error) => {
@@ -114,8 +114,9 @@ export function RoomExitControl({
     onSuccess: async () => {
       toast.success(deletedToast(parsed))
       setConfirmOpen(false)
-      await forgetRoom(queryClient, code)
+      await dropFromHomeLists(queryClient, code)
       await leaveHome()
+      await forgetRoom(queryClient, code)
     },
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : "Could not delete")

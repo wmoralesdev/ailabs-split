@@ -27,7 +27,6 @@ export type AddExpenseMutationVars = {
 type OptimisticContext = {
   clientId: string
   code: string
-  previous: RoomDto | undefined
 }
 
 function memberName(room: RoomDto, memberId: string): string {
@@ -115,12 +114,27 @@ function patchRoom(
   queryClient: QueryClient,
   code: string,
   updater: (room: RoomDto) => RoomDto
-): RoomDto | undefined {
+): void {
   const queryKey = roomKeys.room(code)
-  const previous = queryClient.getQueryData<RoomDto>(queryKey)
-  if (!previous) return previous
-  queryClient.setQueryData(queryKey, updater(previous))
-  return previous
+  const room = queryClient.getQueryData<RoomDto>(queryKey)
+  if (room) queryClient.setQueryData(queryKey, updater(room))
+}
+
+/** A refetch while other expenses wait to be sent would drop them from view. */
+async function refetchWhenQueueIsDone(
+  queryClient: QueryClient,
+  vars: AddExpenseMutationVars
+): Promise<void> {
+  const othersWaiting = queryClient
+    .getMutationCache()
+    .findAll({ mutationKey: ADD_EXPENSE_MUTATION_KEY, status: "pending" })
+    .some((mutation) => {
+      const other = mutation.state.variables as
+        AddExpenseMutationVars | undefined
+      return other?.code === vars.code && other.clientId !== vars.clientId
+    })
+  if (othersWaiting) return
+  await queryClient.invalidateQueries({ queryKey: roomKeys.room(vars.code) })
 }
 
 /** Register defaults so paused mutations can resume after reload. */
@@ -141,7 +155,7 @@ export function registerAddExpenseMutationDefaults(
 
       const room = queryClient.getQueryData<RoomDto>(queryKey)
       if (!room) {
-        return { clientId: vars.clientId, code: vars.code, previous: undefined }
+        return { clientId: vars.clientId, code: vars.code }
       }
 
       const optimistic = buildOptimisticExpense(room, vars)
@@ -153,7 +167,7 @@ export function registerAddExpenseMutationDefaults(
         ],
       })
 
-      return { clientId: vars.clientId, code: vars.code, previous: room }
+      return { clientId: vars.clientId, code: vars.code }
     },
     onSuccess: async (result, vars) => {
       patchRoom(queryClient, vars.code, (current) => ({
@@ -167,34 +181,17 @@ export function registerAddExpenseMutationDefaults(
         ],
       }))
       staleHomeLists(queryClient)
-      const pendingOthers = queryClient
-        .getMutationCache()
-        .findAll({
-          mutationKey: ADD_EXPENSE_MUTATION_KEY,
-          status: "pending",
-        })
-        .some((mutation) => {
-          const pending = mutation.state.variables as
-            AddExpenseMutationVars | undefined
-          return pending != null && pending.clientId !== vars.clientId
-        })
-      if (pendingOthers) return
-      await queryClient.invalidateQueries({
-        queryKey: roomKeys.room(vars.code),
-      })
+      await refetchWhenQueueIsDone(queryClient, vars)
     },
-    onError: (_error, vars, onMutateResult) => {
-      const previous = onMutateResult?.previous
-      if (previous) {
-        queryClient.setQueryData(roomKeys.room(vars.code), previous)
-        return
-      }
+    onError: (_error, vars) => {
+      // Only this expense goes: others may have landed since it was added.
       patchRoom(queryClient, vars.code, (current) => ({
         ...current,
         expenses: current.expenses.filter(
           (expense) => expense.id !== vars.clientId
         ),
       }))
+      void refetchWhenQueueIsDone(queryClient, vars)
     },
   })
 }
