@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 
+import { ContactSuggestions } from "@/components/contact-suggestions"
 import { PayDetailsRow } from "@/components/pay-profile-sheet"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -11,6 +12,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import type { ContactDto } from "@/lib/contact-search"
 import { formatMoney } from "@/lib/settle"
 import { cn } from "@/lib/utils"
 import type { RoomMemberDto } from "@/server/rooms"
@@ -30,6 +32,10 @@ type BillPersonSheetProps = {
   onPayDetails?: () => void
   /** Where this person sits: changes the sheet's copy. */
   place?: "bill" | "trip"
+  /** Replace this person with a contact. Shows contact chips under the name. */
+  onPickContact?: (contact: ContactDto) => void
+  /** Names of everyone else here, left out of the contact chips. */
+  otherNames?: readonly string[]
 }
 
 function assignedContext(count: number, amountCents: number, currency: string) {
@@ -62,6 +68,8 @@ export function BillPersonSheet({
   onRemove,
   onPayDetails,
   place = "bill",
+  onPickContact,
+  otherNames = [],
 }: BillPersonSheetProps) {
   const nameRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState("")
@@ -129,6 +137,16 @@ export function BillPersonSheet({
                 enterKeyHint="done"
                 className="h-12 bg-card px-3.5 font-display text-[22px] font-semibold tracking-tight"
               />
+              {onPickContact ? (
+                <ContactSuggestions
+                  query={trimmed === member.name ? "" : trimmed}
+                  exclude={[member.name, ...otherNames]}
+                  onPick={(contact) => {
+                    if (saving) return
+                    onPickContact(contact)
+                  }}
+                />
+              ) : null}
               {context ? (
                 <p className="text-[13px] text-muted-foreground">{context}</p>
               ) : null}

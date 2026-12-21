@@ -208,6 +208,8 @@ export const renameRoomMemberSchema = z.object({
   code: roomCodeSchema,
   memberId: z.string().min(1, "Missing person"),
   name: memberNameSchema,
+  /** Set when the seat was replaced by a contact that has an email. */
+  email: emailSchema.optional(),
 })
 
 export const savePayDetailsSchema = z.object({

@@ -928,7 +928,8 @@ export const renameRoomMember = createServerFn({ method: "POST" })
     if (!room) throw new Error("Room not found")
     await assertSeatInRoom(room)
     assertNotHousehold(room.kind)
-    assertHostDinnerEdit(room, await getAuthUserId())
+    const authUserId = await getAuthUserId()
+    assertHostDinnerEdit(room, authUserId)
     const member = room.members.find((entry) => entry.id === data.memberId)
     if (!member) throw new Error("Person not found")
     const taken = room.members.some(
@@ -943,6 +944,17 @@ export const renameRoomMember = createServerFn({ method: "POST" })
         data: { name: data.name },
       })
     }
+    // Everyone in a room is one of your contacts: save the new name, and
+    // invite the seat when it was replaced by a contact with an email.
+    await afterPeopleAdded({
+      roomId: room.id,
+      userId: authUserId,
+      added: [{ id: member.id, name: data.name }],
+      invites:
+        data.email && !member.userId
+          ? [{ name: data.name, email: data.email }]
+          : [],
+    })
     const loaded = await loadRoomByCode(data.code)
     if (!loaded) throw new Error("Room not found")
     return loaded

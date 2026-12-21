@@ -186,10 +186,15 @@ export function RoomPeople({
   })
 
   const renameMutation = useMutation({
-    mutationFn: (name: string) => {
+    mutationFn: (input: { name: string; email?: string }) => {
       if (!editingId) throw new Error("Person not found")
       return renameRoomMember({
-        data: { code: room.code, memberId: editingId, name },
+        data: {
+          code: room.code,
+          memberId: editingId,
+          name: input.name,
+          email: emailInvites ? input.email : undefined,
+        },
       })
     },
     onSuccess: async () => {
@@ -410,7 +415,16 @@ export function RoomPeople({
           onOpenChange={(open) => {
             if (!open && !saving) setEditingId(null)
           }}
-          onRename={(name) => renameMutation.mutate(name)}
+          onRename={(name) => renameMutation.mutate({ name })}
+          onPickContact={(contact) =>
+            renameMutation.mutate({
+              name: contact.name,
+              email: contact.email ?? undefined,
+            })
+          }
+          otherNames={room.members
+            .filter((member) => member.id !== editingId)
+            .map((member) => member.name)}
           onPayDetails={() => {
             if (!editing) return
             setEditingId(null)
