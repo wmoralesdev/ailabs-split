@@ -1,3 +1,5 @@
+import { toast } from "sonner"
+
 import { parseRoomKind, roomKindNoun } from "@/lib/room-kind"
 import type { RoomKind } from "@/lib/room-kind"
 
@@ -28,11 +30,14 @@ export async function shareOrCopyInvite(opts: {
   code: string
   name: string
   kind?: RoomKind
+  /** Line shown above the link; defaults to the join invitation. */
+  text?: string
 }): Promise<ShareInviteResult> {
   const url = inviteLink(opts.code)
   const title = opts.name
   const noun = roomKindNoun(parseRoomKind(opts.kind ?? "TRIP"))
-  const text = `Join "${opts.name}" on Split — ${noun} code ${opts.code}`
+  const text =
+    opts.text ?? `Join "${opts.name}" on Split — ${noun} code ${opts.code}`
 
   if (
     typeof navigator !== "undefined" &&
@@ -49,6 +54,21 @@ export async function shareOrCopyInvite(opts: {
     }
   }
 
-  await copyText(url)
+  await copyText(opts.text ? `${opts.text}\n${url}` : url)
   return "copied"
+}
+
+/** Share a room's link (optionally with a line such as a reminder); toast when copied. */
+export async function shareRoomLink(opts: {
+  code: string
+  name: string
+  kind?: RoomKind
+  text?: string
+}): Promise<void> {
+  try {
+    const result = await shareOrCopyInvite(opts)
+    if (result === "copied") toast.success("Link copied")
+  } catch {
+    toast.error("Could not share the link")
+  }
 }

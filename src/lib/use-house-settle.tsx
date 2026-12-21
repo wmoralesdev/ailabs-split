@@ -13,7 +13,7 @@ import {
 } from "@/lib/atm-amount"
 import { formatHouseTransfer, houseTransfers } from "@/lib/house-ledger"
 import { canRecordPayment } from "@/lib/house-permissions"
-import { copyText } from "@/lib/invite-link"
+import { shareRoomLink } from "@/lib/invite-link"
 import { roomKeys } from "@/lib/room-query"
 import { formatMoney } from "@/lib/settle"
 import type { Transfer } from "@/lib/settle"
@@ -156,18 +156,12 @@ export function useHouseSettle(room: RoomDto) {
   }
 
   async function remind(transfer: Transfer) {
-    const text = formatHouseTransfer(transfer, room.currency)
-    const share = "share" in navigator ? navigator.share.bind(navigator) : null
-    if (share) {
-      try {
-        await share({ text })
-      } catch {
-        // Dismissed share sheet.
-      }
-      return
-    }
-    await copyText(text)
-    toast.success("Copied, paste it in the group chat")
+    await shareRoomLink({
+      code: room.code,
+      name: room.name,
+      kind: room.kind,
+      text: formatHouseTransfer(transfer, room.currency),
+    })
   }
 
   function payeeProps(transfer: Transfer) {

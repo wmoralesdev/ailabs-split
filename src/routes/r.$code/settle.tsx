@@ -247,15 +247,6 @@ function RoomSettle({ room, memberId }: { room: RoomDto; memberId: string }) {
         </section>
       ) : null}
 
-      {room.expenses.length > 0 ? (
-        <button
-          type="button"
-          className="text-action mt-6 w-full justify-center text-[15px]"
-          onClick={() => void settle.shareSummary()}
-        >
-          Share summary
-        </button>
-      ) : null}
 
       {parseRoomKind(room.kind) === "TRIP" ? (
         <BankFxCalibrationSheet

@@ -7,13 +7,9 @@ import { PaymentProofSheet } from "@/components/payment-proof-sheet"
 import { PayProfileSheet } from "@/components/pay-profile-sheet"
 import { transferKey } from "@/components/transfer-card"
 import { roomTransfers } from "@/lib/dinner-settle-all"
-import { copyText } from "@/lib/invite-link"
+import { shareRoomLink } from "@/lib/invite-link"
 import { roomKeys } from "@/lib/room-query"
-import {
-  buildTripSummary,
-  formatMoney,
-  formatTransferSentence,
-} from "@/lib/settle"
+import { formatMoney, formatTransferSentence } from "@/lib/settle"
 import type { Transfer } from "@/lib/settle"
 import type {
   DeleteSettlementInput,
@@ -25,47 +21,6 @@ import type { RoomDto, SettlementDto } from "@/server/rooms"
 /** Minimum transfers left in a trip or bill, in the room's base currency. */
 export function computeRoomTransfers(room: RoomDto): Transfer[] {
   return roomTransfers(room)
-}
-
-/** Share text through the OS sheet, or copy it when there is none. */
-async function shareText(text: string, copiedMessage: string) {
-  const share = "share" in navigator ? navigator.share.bind(navigator) : null
-  if (share) {
-    try {
-      await share({ text })
-    } catch {
-      // Dismissed share sheet.
-    }
-    return
-  }
-  await copyText(text)
-  toast.success(copiedMessage)
-}
-
-/** Share the room's text summary (expenses, payments, what's left). */
-export async function shareRoomSummary(
-  room: RoomDto,
-  transfers: Transfer[] = computeRoomTransfers(room)
-) {
-  const text = buildTripSummary({
-    name: room.name,
-    code: room.code,
-    currency: room.currency,
-    expenses: room.expenses,
-    settlements: room.settlements,
-    transfers,
-  })
-  const share = "share" in navigator ? navigator.share.bind(navigator) : null
-  if (share) {
-    try {
-      await share({ title: `${room.name} summary`, text })
-    } catch {
-      // Dismissed share sheet.
-    }
-    return
-  }
-  await copyText(text)
-  toast.success("Summary copied")
 }
 
 /**
@@ -214,14 +169,15 @@ export function useRoomSettle(room: RoomDto, memberId: string) {
     openPayDetails: (id: string) => setPayMemberId(id),
     markPaid: (transfer: Transfer) => setPendingTransfer(transfer),
     remind: (transfer: Transfer) =>
-      shareText(
-        formatTransferSentence(transfer, room.currency),
-        "Copied, paste it in the group chat"
-      ),
+      shareRoomLink({
+        code: room.code,
+        name: room.name,
+        kind: room.kind,
+        text: formatTransferSentence(transfer, room.currency),
+      }),
     undo: (settlementId: string) =>
       deleteMutation.mutate({ code: room.code, settlementId }),
     viewProof: (settlement: SettlementDto) => setViewing(settlement),
-    shareSummary: () => shareRoomSummary(room, transfers),
     sheets,
   }
 }

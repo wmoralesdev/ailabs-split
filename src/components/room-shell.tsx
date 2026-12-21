@@ -1,5 +1,7 @@
 import type { ReactNode } from "react"
 import { useRouterState } from "@tanstack/react-router"
+import { HugeiconsIcon } from "@hugeicons/react"
+import { Share01Icon } from "@hugeicons/core-free-icons"
 
 import { AccountButton } from "@/components/account-avatar"
 import { AppFrame } from "@/components/app-frame"
@@ -11,6 +13,7 @@ import {
 } from "@/components/room-bottom-nav"
 import { SyncStatus } from "@/components/sync-status"
 import { BackButton, TopBar } from "@/components/top-bar"
+import { shareRoomLink } from "@/lib/invite-link"
 import type { RoomKind } from "@/lib/room-kind"
 
 type RoomShellProps = {
@@ -69,6 +72,22 @@ export function RoomShell({ children, room }: RoomShellProps) {
           trailing={
             <>
               <SyncStatus />
+              {room && showTabs ? (
+                <button
+                  type="button"
+                  aria-label={`Share link to ${room.name}`}
+                  onClick={() =>
+                    void shareRoomLink({
+                      code: room.code,
+                      name: room.name,
+                      kind: room.kind,
+                    })
+                  }
+                  className="btn-tint inline-flex size-9 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <HugeiconsIcon icon={Share01Icon} size={18} strokeWidth={2} />
+                </button>
+              ) : null}
               <AccountButton />
             </>
           }

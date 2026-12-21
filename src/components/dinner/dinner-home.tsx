@@ -21,7 +21,6 @@ import { compressTicketNow, startPendingDinnerScan } from "@/lib/ticket-scan"
 import { useRequireSignIn } from "@/lib/use-auth-user"
 import { useOnlineStatus } from "@/lib/online-status"
 import { formatMoney } from "@/lib/settle"
-import { shareRoomSummary } from "@/lib/use-room-settle"
 import type { CheckDto, RoomDto } from "@/server/rooms"
 
 export function DinnerHome({
@@ -41,7 +40,6 @@ export function DinnerHome({
   const canEdit = dinnerCanEdit(room)
   const [renameOpen, setRenameOpen] = useState(false)
   const [payOpen, setPayOpen] = useState(false)
-  const confirmed = bill?.status === "CONFIRMED"
   const split = bill
     ? computeDinnerSplit({
         items: bill.payload.items,
@@ -195,15 +193,6 @@ export function DinnerHome({
         </section>
 
         <div className="mt-8 mb-4 flex flex-col gap-3">
-          {confirmed ? (
-            <button
-              type="button"
-              className="text-action w-full justify-center text-[15px]"
-              onClick={() => void shareRoomSummary(room)}
-            >
-              Share summary
-            </button>
-          ) : null}
           {room.owned ? (
             <RoomExitControl
               code={room.code}
