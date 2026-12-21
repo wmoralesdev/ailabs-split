@@ -871,7 +871,7 @@ export const joinRoom = createServerFn({ method: "POST" })
     }
   )
 
-/** Add people to a room by name. Used by dinner hosts before guests join. */
+/** Add people to a trip or dinner by name, before they join. */
 export const addRoomMembers = createServerFn({ method: "POST" })
   .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(addRoomMembersSchema, data))
@@ -915,7 +915,7 @@ export const addRoomMembers = createServerFn({ method: "POST" })
     return loaded
   })
 
-/** Rename a guest on the dinner bill. Join-by-code still matches the new name. */
+/** Rename someone on a trip or dinner bill. Join-by-code still matches the new name. */
 export const renameRoomMember = createServerFn({ method: "POST" })
   .middleware([signedIn])
   .validator((data: unknown) => parseOrThrow(renameRoomMemberSchema, data))
@@ -949,7 +949,7 @@ export const renameRoomMember = createServerFn({ method: "POST" })
   })
 
 /**
- * Take a guest off the dinner. Draft items they had go back to unassigned.
+ * Take someone off a trip or dinner. Draft items they had go back to unassigned.
  * Confirmed bills, payers, and open payments are blocked with a reason.
  */
 export const removeRoomMember = createServerFn({ method: "POST" })
@@ -988,7 +988,11 @@ export const removeRoomMember = createServerFn({ method: "POST" })
       expense.shares.some((share) => share.memberId === member.id)
     )
     if (onExpense) {
-      throw new Error("Move the bill back to draft first")
+      throw new Error(
+        parseRoomKind(room.kind) === "DINNER"
+          ? "Move the bill back to draft first"
+          : "They're on an expense. Take them off it first."
+      )
     }
 
     const onSettlement = room.settlements.some(

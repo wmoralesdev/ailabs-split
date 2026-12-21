@@ -28,6 +28,8 @@ type BillPersonSheetProps = {
   onRemove: () => void
   /** Absent on a bill that is not saved yet: pay details live on a seat. */
   onPayDetails?: () => void
+  /** Where this person sits: changes the sheet's copy. */
+  place?: "bill" | "trip"
 }
 
 function assignedContext(count: number, amountCents: number, currency: string) {
@@ -59,6 +61,7 @@ export function BillPersonSheet({
   onRename,
   onRemove,
   onPayDetails,
+  place = "bill",
 }: BillPersonSheetProps) {
   const nameRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState("")
@@ -102,9 +105,9 @@ export function BillPersonSheet({
       >
         <div className="mx-auto flex min-h-0 w-full max-w-content flex-1 flex-col">
           <SheetHeader className="gap-2 px-4 pt-4 pb-2 text-left">
-            <SheetTitle className="eyebrow">On this bill</SheetTitle>
+            <SheetTitle className="eyebrow">On this {place}</SheetTitle>
             <SheetDescription className="sr-only">
-              Edit the name or take them off this bill.
+              Edit the name or take them off this {place}.
             </SheetDescription>
           </SheetHeader>
 
@@ -157,7 +160,7 @@ export function BillPersonSheet({
                   disabled={saving}
                   onClick={() => setConfirming(true)}
                 >
-                  Remove from bill
+                  Remove from {place}
                 </button>
               ) : null}
               {canRemove && confirming ? (
