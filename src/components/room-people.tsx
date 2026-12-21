@@ -67,7 +67,13 @@ function tripRemoveBlockReason(
 }
 
 /** The trip's name as the page heading, edited in place. */
-function TripTitle({ room, editable }: { room: RoomDto; editable: boolean }) {
+export function TripTitle({
+  room,
+  editable,
+}: {
+  room: RoomDto
+  editable: boolean
+}) {
   const queryClient = useQueryClient()
   const [value, setValue] = useState(room.name)
   useEffect(() => setValue(room.name), [room.name])

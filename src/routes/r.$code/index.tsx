@@ -45,6 +45,7 @@ import { DinnerHome } from "@/components/dinner/dinner-home"
 import { HouseHome } from "@/components/house/house-home"
 import { CategoryChips } from "@/components/category-chips"
 import { PullToRefresh } from "@/components/pull-to-refresh"
+import { TripTitle } from "@/components/room-people"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -395,9 +396,7 @@ function RoomHomePage() {
     <PullToRefresh disabled={!online || reordering} onRefresh={() => refetch()}>
       <main className="page-gutter mx-auto max-w-content pt-2">
         <header>
-          <h1 className="truncate font-display text-[34px] leading-tight font-bold tracking-tight">
-            {room.name}
-          </h1>
+          <TripTitle room={room} editable={room.canEdit} />
           <p className="mt-0.5 text-[15px] text-muted-foreground tabular-nums">
             Trip · {room.currency} · You spent{" "}
             {formatMoney(spentCents, room.currency)}
@@ -411,6 +410,16 @@ function RoomHomePage() {
         <section className="mt-6">
           <div className="flex items-end justify-between gap-3">
             <h2 className="font-display text-lg font-semibold">Balances</h2>
+            {room.canEdit ? (
+              <Link
+                to="/r/$code/people"
+                params={{ code: room.code }}
+                className="text-action gap-1 text-[15px]"
+              >
+                <HugeiconsIcon icon={Edit02Icon} size={14} strokeWidth={2} />
+                Edit people
+              </Link>
+            ) : null}
           </div>
           <ul className="group-list mt-1">
             {nets.map((line) => {
