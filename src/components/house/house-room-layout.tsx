@@ -27,22 +27,14 @@ export function HouseRoomLayout({
 }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  // The seat tied to this account; the server decides, never this device.
-  const [memberId, setMemberId] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [claimAttempted, setClaimAttempted] = useState(false)
 
-  const { data: room } = useQuery(roomQueryOptions(code, memberId))
+  const { data: room } = useQuery(roomQueryOptions(code))
 
   const invalidateRoom = () =>
     queryClient.invalidateQueries({ queryKey: roomKeys.room(code) })
-
-  useEffect(() => {
-    const viewerId = room?.house?.viewer.memberId
-    if (!viewerId) return
-    setMemberId(viewerId)
-  }, [code, room?.house?.viewer.memberId])
 
   useEffect(() => {
     if (!room || !claimMemberId || claimAttempted) return
@@ -51,9 +43,8 @@ export function HouseRoomLayout({
     setPending(true)
     setError(null)
     void claimHousemate({ data: { code, memberId: claimMemberId } })
-      .then(async (result) => {
+      .then(async () => {
         markInstallEligible()
-        setMemberId(result.memberId)
         await invalidateRoom()
         await navigate({
           to: "/r/$code",
@@ -72,9 +63,8 @@ export function HouseRoomLayout({
     setError(null)
     setPending(true)
     try {
-      const result = await claimHousemate({ data: { code, memberId: id } })
+      await claimHousemate({ data: { code, memberId: id } })
       markInstallEligible()
-      setMemberId(result.memberId)
       await invalidateRoom()
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not claim")
@@ -87,9 +77,8 @@ export function HouseRoomLayout({
     setError(null)
     setPending(true)
     try {
-      const result = await joinHouseAsHousemate({ data: { code } })
+      await joinHouseAsHousemate({ data: { code } })
       markInstallEligible()
-      setMemberId(result.memberId)
       await invalidateRoom()
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join")
@@ -102,9 +91,8 @@ export function HouseRoomLayout({
     setError(null)
     setPending(true)
     try {
-      const result = await joinHouseAsGuest({ data: { code } })
+      await joinHouseAsGuest({ data: { code } })
       markInstallEligible()
-      setMemberId(result.memberId)
       await invalidateRoom()
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join")
@@ -117,9 +105,8 @@ export function HouseRoomLayout({
     setError(null)
     setPending(true)
     try {
-      const result = await claimHouseGuest({ data: { code, memberId: id } })
+      await claimHouseGuest({ data: { code, memberId: id } })
       markInstallEligible()
-      setMemberId(result.memberId)
       await invalidateRoom()
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join")
@@ -129,7 +116,6 @@ export function HouseRoomLayout({
   }
 
   function switchIdentity() {
-    setMemberId(null)
     setError(null)
   }
 

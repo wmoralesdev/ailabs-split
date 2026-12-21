@@ -3,9 +3,10 @@ import { QueryClient } from "@tanstack/react-query"
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query"
 
 import { registerAddExpenseMutationDefaults } from "@/lib/add-expense-mutation"
+import { attachSignInRequiredHandler } from "@/lib/auth-query"
 import {
   QUERY_PERSIST_GC_TIME_MS,
-  setupQueryPersist,
+  clearLegacyRoomCaches,
 } from "@/lib/query-persist"
 import { routeTree } from "./routeTree.gen"
 
@@ -24,7 +25,7 @@ export function getRouter() {
   })
 
   registerAddExpenseMutationDefaults(queryClient)
-  setupQueryPersist(queryClient)
+  clearLegacyRoomCaches()
 
   const router = createTanStackRouter({
     routeTree,
@@ -35,6 +36,7 @@ export function getRouter() {
   })
 
   setupRouterSsrQueryIntegration({ router, queryClient })
+  attachSignInRequiredHandler(queryClient, router)
 
   return router
 }

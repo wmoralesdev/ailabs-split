@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { Link, createFileRoute, getRouteApi } from "@tanstack/react-router"
+import { createFileRoute, getRouteApi } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Tick02Icon, UndoIcon } from "@hugeicons/core-free-icons"
@@ -47,36 +47,14 @@ function emptySettleHint(kind: RoomKind): string {
 }
 
 export const Route = createFileRoute("/r/$code/settle")({
-  loader: async ({ params, context }) => {
-    const room = await context.queryClient.ensureQueryData(
-      roomQueryOptions(params.code)
-    )
-    if (!room) throw new Error("Trip not found")
-    return { room }
-  },
   component: SettlePage,
-  errorComponent: ({ error }) => (
-    <main className="page-gutter mx-auto flex min-h-dvh max-w-content flex-col justify-center">
-      <h1 className="font-display text-3xl font-semibold">Trip not found</h1>
-      <p className="mt-2 text-muted-foreground">
-        {error instanceof Error ? error.message : "Could not load this trip"}
-      </p>
-      <Link
-        to="/"
-        search={{ stay: true }}
-        className="mt-6 text-primary underline"
-      >
-        Back to Split
-      </Link>
-    </main>
-  ),
 })
 
 function SettlePage() {
   const { code } = roomRoute.useParams()
   const { memberId } = useRoomIdentity()
   const online = useOnlineStatus()
-  const { data: room, refetch } = useQuery(roomQueryOptions(code, memberId))
+  const { data: room, refetch } = useQuery(roomQueryOptions(code))
 
   if (!room) return null
   return (

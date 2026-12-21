@@ -1,7 +1,9 @@
+import { useEffect } from "react"
 import { ClerkProvider } from "@clerk/tanstack-react-start"
 import {
   HeadContent,
   Link,
+  Outlet,
   Scripts,
   createRootRouteWithContext,
 } from "@tanstack/react-router"
@@ -13,8 +15,9 @@ import { PwaInstallPrompt } from "@/components/pwa-install-prompt"
 import { PwaUpdatePrompt } from "@/components/pwa-update-prompt"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
+import { authQueryOptions } from "@/lib/auth-query"
 import { clerkUiEnabled } from "@/lib/clerk-ui"
-import { fetchAuthState } from "@/server/auth"
+import { setupQueryPersist } from "@/lib/query-persist"
 import appCss from "../styles.css?url"
 
 // Applies the persisted theme before paint to avoid a flash / hydration jump.
@@ -31,13 +34,15 @@ export const Route = createRootRouteWithContext<{
   queryClient: QueryClient
   userId: string | null
 }>()({
-  beforeLoad: async () => {
+  beforeLoad: async ({ context }) => {
     try {
-      return await fetchAuthState()
+      return await context.queryClient.ensureQueryData(authQueryOptions)
     } catch {
+      context.queryClient.removeQueries({ queryKey: authQueryOptions.queryKey })
       return { userId: null }
     }
   },
+  component: RootComponent,
   head: () => ({
     meta: [
       { charSet: "utf-8" },
@@ -109,6 +114,24 @@ export const Route = createRootRouteWithContext<{
   ),
   shellComponent: RootDocument,
 })
+
+function QueryPersist() {
+  const { queryClient, userId } = Route.useRouteContext()
+  useEffect(() => {
+    if (!userId) return
+    return setupQueryPersist(queryClient, userId)
+  }, [queryClient, userId])
+  return null
+}
+
+function RootComponent() {
+  return (
+    <>
+      <QueryPersist />
+      <Outlet />
+    </>
+  )
+}
 
 function AppProviders({ children }: { children: React.ReactNode }) {
   if (!clerkUiEnabled()) return children

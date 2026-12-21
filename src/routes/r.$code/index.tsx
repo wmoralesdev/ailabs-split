@@ -190,7 +190,7 @@ function RoomHomePage() {
     data: room,
     isPending,
     refetch,
-  } = useQuery(roomQueryOptions(code, memberId))
+  } = useQuery(roomQueryOptions(code))
   const pendingExpenseIds = useMutationState({
     filters: { mutationKey: ADD_EXPENSE_MUTATION_KEY, status: "pending" },
     select: (mutation) => {
